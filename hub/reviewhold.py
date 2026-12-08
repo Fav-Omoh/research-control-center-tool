@@ -11,6 +11,11 @@ Uploads keep the review's own time (scp -p). The station counts a report as revi
 newer than it, so a review written during step 8 and sent after step 8 ended leaves step 8's report waiting for
 its own review (with the upload's time, step 8 would have looked reviewed).
 
+A review written after a report reached the cluster would mark it reviewed even when he never fetched it
+(2026-10-20: two triage-1 reviews uploaded after the next reports had landed hid them from the inbox). put compares
+the cluster's reports with the copies the last fetch made (rsync -a keeps their times) and refuses, listing them,
+when the review's time covers one he hasn't fetched. It drops any hold then: the review needs his pass first.
+
     python3 hub/reviewhold.py put <cluster> <kit> <task>
     python3 hub/reviewhold.py kept <cluster> <task>
 """
@@ -28,6 +33,8 @@ RESULTS = os.path.join(HERE, "results")
 HOLD = os.path.join(board.LAB, "review-hold.json")
 NAME = "REVIEW-labmaster.md"
 RETRY = 600                 # seconds between the hub's tries to send one held review
+REFUSED = 3                 # put's exit code: a report he hasn't fetched would count as reviewed
+SEP = "#reports"            # between the station's json and the task's report times in one SSH answer
 
 
 def busy(t):
@@ -35,14 +42,35 @@ def busy(t):
     return bool(t.get("researcher_active")) or t.get("status") == "working"
 
 
-def running(cluster, kit, task, run=subprocess.run):
+def ask(cluster, kit, task, run=subprocess.run):
+    """One SSH call: (the station's tasks, {report name: mtime} for this task's REPORT-*.md there). None for a part
+    that didn't come back."""
+    cmd = "{k}/bin/rcc-station json && echo '{s}' && find {k}/tasks/{t} -maxdepth 1 -name 'REPORT-*.md' " \
+          "-printf '%T@ %f\\n'".format(k=kit, t=task, s=SEP)
+    try:
+        out = run(["ssh", cluster, cmd], capture_output=True, text=True, timeout=90)
+    except (OSError, subprocess.TimeoutExpired):
+        return None, None
+    head, sep, tail = (out.stdout or "").partition("\n" + SEP + "\n")
+    try:
+        tasks = json.loads(head).get("tasks") if sep else None
+    except ValueError:
+        tasks = None
+    reports = None
+    if tasks is not None and out.returncode == 0:           # find's status: the task folder is there
+        reports = {}
+        for line in tail.splitlines():
+            m, _, name = line.partition(" ")
+            try:
+                reports[name] = float(m)
+            except ValueError:
+                pass
+    return tasks, reports
+
+
+def running(tasks, cluster, task):
     """Why the review must wait (a sentence), or None when the task's researcher is idle. A station that doesn't
     answer counts as busy: the hub tries again later."""
-    try:
-        out = run(["ssh", cluster, kit + "/bin/rcc-station json"], capture_output=True, text=True, timeout=90)
-        tasks = json.loads(out.stdout).get("tasks") if out.returncode == 0 else None
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        tasks = None
     short = taskid.short(task)
     if tasks is None:
         return "the {} station didn't say whether a researcher is running on {}".format(cluster, short)
@@ -50,6 +78,21 @@ def running(cluster, kit, task, run=subprocess.run):
     if t and busy(t):
         return "{}'s {} researcher is running (step {})".format(short, t.get("last_role") or "", t.get("step") or "?")
     return None
+
+
+def unseen(reports, task, review):
+    """[(name, mtime)], oldest first: the cluster's reports the last fetch didn't copy that a review dated `review`
+    would mark reviewed. A fetched copy keeps the cluster's time to the second; the upload keeps the review's time
+    in whole seconds, and the station counts a report reviewed unless the review is older than it."""
+    out = []
+    for name, m in reports.items():
+        try:
+            fetched = int(os.path.getmtime(os.path.join(RESULTS, task, name))) >= int(m)
+        except OSError:
+            fetched = False
+        if not fetched and int(review) >= m:
+            out.append((name, m))
+    return sorted(out, key=lambda r: r[1])
 
 
 def hold(task, cluster, why):
@@ -73,12 +116,24 @@ def put(cluster, kit, task, run=subprocess.run):
     if not os.path.isfile(path):
         print("No results/{}/{} to upload.".format(task, NAME), file=sys.stderr)
         return 1
-    why = running(cluster, kit, task, run)
+    tasks, reports = ask(cluster, kit, task, run)
+    why = running(tasks, cluster, task)
+    if not why and reports is None:
+        why = "the {} station didn't list {}'s reports".format(cluster, taskid.short(task))
     if why:
         hold(task, cluster, why)
         print("Held, not uploaded: {}. The hub uploads the review when the run ends; fetch keeps it here "
               "meanwhile, and a pass you add before then goes up with it.".format(why))
         return 0
+    new = unseen(reports, task, os.path.getmtime(path))
+    if new:
+        release(task)
+        names = ", ".join("{} ({})".format(n, time.strftime("%H:%M", time.localtime(m))) for n, m in new)
+        print("Not uploaded: {} on {} came after your last fetch, and this review would mark {} reviewed. Fetch "
+              "(hub/rcc {} fetch {}), review {} in {}, then put-review again.".format(
+                  names, cluster, "it" if len(new) == 1 else "them", cluster, task,
+                  "it" if len(new) == 1 else "them", NAME), file=sys.stderr)
+        return REFUSED
     out = run(["scp", "-q", "-p", path, "{}:{}/tasks/{}/{}".format(cluster, kit, task, NAME)])
     if out.returncode:
         return out.returncode

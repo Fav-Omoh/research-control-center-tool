@@ -15,7 +15,7 @@
 #   hub/rcc <cluster> standards-sync         copy hub/lab/STANDARDS.md, systems/ and memory/cluster/ to the cluster
 #   hub/rcc <cluster> cancel <task> "<reason>"  stop a task's jobs (no triage follows; task becomes cancelled)
 #   hub/rcc <cluster> allow-untested <task>  the user's override: this task may run on an unconverged system
-#   hub/rcc <cluster> put-review <task>      upload results/<task>/REVIEW-labmaster.md (held while its researcher runs)
+#   hub/rcc <cluster> put-review <task>      upload results/<task>/REVIEW-labmaster.md (held while its researcher runs; refused over an unfetched report)
 #   hub/rcc <cluster> cif <cod-id> <draft> [file]  download + check a COD structure into a draft
 #   hub/rcc <cluster> cod-search "<formula>" [--sg "<space group>"]  COD entries + citation counts
 #   hub/rcc <cluster> view <task> [file]     open a task's structure in VESTA on this Mac

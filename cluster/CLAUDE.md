@@ -1,13 +1,14 @@
-# CLAUDE.md — HPC DFT Research Environment
+# CLAUDE.md — HPC Research Environment
 
-Guidance for Claude Code running on an HPC cluster used for density functional theory
-research (plane-wave and localized-basis codes: VASP, Quantum ESPRESSO, CP2K, ABINIT, GPAW,
-and post-processing in Python/ASE/pymatgen). Adjust module names, partitions, and paths to
-this cluster's specifics — verify with `module avail` and `sinfo` rather than assuming.
+Guidance for Claude Code running on an HPC cluster used for computational research: any program
+(a task's code `script`: simulations, training runs, pipelines) or the DFT pack (VASP, Quantum
+ESPRESSO). Many examples below come from DFT; read them as your program's equivalents. Adjust
+module names, partitions, and paths to this cluster's specifics — verify with `module avail` and
+`sinfo` rather than assuming.
 
 ## Cardinal rules
 
-1. **Never run compute on the login node.** DFT executables (`vasp_std`, `pw.x`, `cp2k.psmp`),
+1. **Never run compute on the login node.** Simulation and training executables (`vasp_std`, `pw.x`, `gmx_mpi`, `python train.py`),
    `mpirun`, or anything longer than ~1 CPU-minute goes through the scheduler (`sbatch`/`srun`)
    or an interactive allocation (`salloc`). Login nodes are for editing, submission, and light
    post-processing only. Quick sanity scripts (parsing an OUTCAR, plotting) are fine.
@@ -38,7 +39,17 @@ this cluster's specifics — verify with `module avail` and `sinfo` rather than 
 - For parameter scans, prefer job arrays (`#SBATCH --array`) over submitting dozens of
   individual jobs.
 
-## DFT-specific care
+## Any program (code `script`)
+
+- **A job that ends without error isn't a correct result.** Check the program's own success
+  markers (its log's last lines, the outputs it should write) before using results, and say
+  which you checked.
+- **Timeouts:** look for checkpoints the program can restart from, and propose a restart rather
+  than a rerun from scratch.
+- **Settings that change the science** (model, resolution, sample size, seeds, hyperparameters)
+  are the researcher's call: carry over the established ones and flag any change.
+
+## The DFT pack (VASP and Quantum ESPRESSO tasks)
 
 - **Convergence is part of correctness.** When setting up calculations, carry over the
   user's established ENCUT/ecutwfc, k-point density, and smearing settings from previous
@@ -66,7 +77,7 @@ this cluster's specifics — verify with `module avail` and `sinfo` rather than 
   `which python` and existing activation lines in their scripts. Don't `pip install` into
   system or shared environments; install into the user's own env, and prefer asking first
   on clusters where home quota is tight.
-- Typical stack: ASE, pymatgen, numpy/scipy/matplotlib. Plots on a headless cluster need
+- Typical stack: numpy/scipy/matplotlib (and ASE or pymatgen for materials). Plots on a headless cluster need
   `matplotlib.use("Agg")` and saving to file.
 - Post-processing that chews through many large files (charge densities, trajectories)
   belongs in a job or interactive allocation, not the login node.

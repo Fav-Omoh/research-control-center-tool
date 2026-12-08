@@ -37,6 +37,7 @@
   '<path to the SSSP set>'`; the system page names the set. If this module's MPI reads flags after the program as its
   own, wrap it: `mpirun -np $SLURM_NTASKS bash -c 'exec pw.x -nk 4 -in scf.in'`.
 - For VASP and QE, job.sh also stops the code before the time limit, after RUN=...:
-  `STOP=$($BIN/rcc-stop-before 20 "$RUN/scf")` before the program and `kill $STOP 2>/dev/null` after the last step.
+  `STOP=$($BIN/rcc-stop-before 20 "$RUN/scf")` before the program and `kill $STOP 2>/dev/null || true` after the last step (`|| true`: under `set -e`, a timer that
+  already ended would otherwise stop the job before it writes `done`).
   The margin (20 here) is the `stop:` line of `rcc-usage plan`, at least 15 min. Steps of a DFT job write `done` the
   same way, last.

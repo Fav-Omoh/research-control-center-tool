@@ -53,7 +53,9 @@ Each cluster's modules, partitions, allocation and billing are in `cluster/confi
   starts it within seconds. Only in the terminal session, when {{OWNER}} asks; headless runs can't ({{OWNER}} clicks Create).
 - `hub/rcc <cluster> put-review <task>`: upload `results/<task>/REVIEW-labmaster.md`. While the task's
   researcher runs it says "Held" and the hub uploads it when the run ends; `fetch` keeps the local copy,
-  so write the pass into the review as usual (no side files) and add later passes on top.
+  so write the pass into the review as usual (no side files) and add later passes on top. It refuses
+  ("Not uploaded") when a report reached the cluster after your last `fetch` and the review would mark it
+  reviewed: fetch, review that report in the same file, then put-review again.
 - `hub/rcc <cluster> run <task> <role> "<instructions>"`: start a follow-up researcher on an
   existing task, for example a new analysis that reads outputs already there. No compute and no
   approval needed. Researchers can only write inside their own task folder, so a follow-up on

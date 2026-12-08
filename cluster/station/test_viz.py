@@ -465,7 +465,8 @@ expect("post-processing: failed Python job reads as post-processing, not VASP", 
 expect("post-processing: names the Slurm exit code and the newest log's tail", "Slurm exit 1:0" in pp_reason
        and "dos_60_0.005.log ends: starting | timeout: invalid option -- '4' | Try 'timeout --help'" in pp_reason
        and "k 1 of 37" not in pp_reason, pp_reason)
-os.utime(os.path.join(fig, "fig4d.log"), None)
+t = os.path.getmtime(os.path.join(fig, "dos_60_0.005.log")) + 60    # clearly newer: "now" tied with the other log
+os.utime(os.path.join(fig, "fig4d.log"), (t, t))                     # within a second (flaky on a busy cluster file system, 2026-12-08)
 r = vasp_check.check_dir(fig, exit_code="1:0")
 expect("post-processing: an empty newest log is named as empty", "fig4d.log is empty" in r["reasons"][0], r["reasons"])
 r = vasp_check.check_dir(os.path.dirname(write("pp-task/nolog/job.sh", "#!/bin/bash\npython x.py\n")))

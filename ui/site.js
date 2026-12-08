@@ -11,6 +11,7 @@ async function load() {
       const j = await r.json();
       const site = url === "/api/site" ? j : j.site;
       if (site?.clusters?.length) return site;
+      if (site?.owner) return { ...site, clusters: FALLBACK.clusters, default_cluster: FALLBACK.default_cluster };   // no cluster yet: a placeholder floor, the owner kept
     } catch { /* the next source */ }
   }
   return FALLBACK;

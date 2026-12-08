@@ -505,17 +505,23 @@ def runs_dft(script):
     return None
 
 
-def log_tail(calc_dir, lines=3):
-    """The folder's newest *.log: (name, its last non-empty lines, each cut to 160 characters), or None when there is
-    none. Only the last 8 kB are read: a long Python log costs nothing."""
-    logs = [p for p in glob.glob(os.path.join(calc_dir, "*.log")) if os.path.isfile(p)]
+def log_tail(calc_dir, lines=3, depth=0):
+    """The newest *.log in the folder, or up to `depth` folders below it (a script job runs its program in run/):
+    (its path from the folder, its last non-empty lines, each cut to 160 characters), or None when there is none.
+    Hidden folders and earlier triage-N/ attempts are skipped. Only the last 8 kB are read: a long log costs nothing."""
+    logs = []
+    for root, dirs, names in os.walk(calc_dir):
+        rel = os.path.relpath(root, calc_dir)
+        level = 0 if rel == "." else rel.count(os.sep) + 1
+        dirs[:] = [d for d in dirs if level < depth and not d.startswith((".", "triage-"))]
+        logs += [os.path.join(root, n) for n in names if n.endswith(".log") and os.path.isfile(os.path.join(root, n))]
     if not logs:
         return None
     path = max(logs, key=os.path.getmtime)
     with open(path, "rb") as f:
         f.seek(max(0, os.path.getsize(path) - 8192))
         text = f.read().decode("utf-8", "replace")
-    return os.path.basename(path), [l.strip()[:160] for l in text.splitlines() if l.strip()][-lines:]
+    return os.path.relpath(path, calc_dir), [l.strip()[:160] for l in text.splitlines() if l.strip()][-lines:]
 
 
 def check_dir(calc_dir, kind="", jobs=(), exit_code=None):
@@ -601,8 +607,8 @@ def check_script(job_dir, exit_code=""):
     the reason quotes the job's newest log, as for a post-processing job."""
     if os.path.isfile(os.path.join(job_dir, "done")):
         return {"calc_type": "script", "reasons": [], "notes": ["done marker written"]}
-    tail = log_tail(job_dir)
-    log = "no *.log in the folder" if not tail else "newest log {} is empty".format(tail[0]) if not tail[1] else \
+    tail = log_tail(job_dir, depth=2)
+    log = "no *.log in the folder or the two levels below it" if not tail else "newest log {} is empty".format(tail[0]) if not tail[1] else \
         "newest log {} ends: {}".format(tail[0], " | ".join(tail[1]))
     return {"calc_type": "script", "log_tail": tail and {"file": tail[0], "lines": tail[1]},
             "reasons": ["job.sh didn't write its done marker{}; {}".format(

@@ -8,7 +8,7 @@ until it's reviewed, so three finished tasks looked gone.
   (a review without its card was cut off between the two, and the retry redoes it). Checked after every run of his,
   so one that failed to upload goes with the next.
 - send(todo): uploads them (hub/rcc <cluster> put-review <task>), or put-review holds one while its task's
-  researcher runs (hub/reviewhold.py).
+  researcher runs, or refuses one that would mark a report he hasn't fetched as reviewed (hub/reviewhold.py).
 - run_end(since): how his run ended, from hub/lab/runs.jsonl ("error_max_turns" when he ran out of turns).
 - A review that was cut off is tried once more: plan_retry when it ends, retry_due on each refresh, start when a
   review starts (hub/actions.py: keep_when_done, start_review, auto_review_check). The state is auto-review's
@@ -49,17 +49,18 @@ def unsent(state):
 
 
 def send(todo, run=subprocess.run, is_held=reviewhold.held):
-    """Upload each review; returns (sent, failed, held) task lists. put-review holds one whose task's researcher is
-    running, and the hub sends it when the run ends (hub/reviewhold.py)."""
-    sent, failed, held = [], [], []
+    """Upload each review; returns (sent, failed, held, refused) task lists. put-review holds one whose task's
+    researcher is running, and the hub sends it when the run ends; it refuses one that would mark a report he
+    hasn't fetched as reviewed, and his next review covers both (hub/reviewhold.py)."""
+    sent, failed, held, refused = [], [], [], []
     for cluster, task in todo:
         try:
-            ok = run(["hub/rcc", cluster, "put-review", task], cwd=HERE, capture_output=True, text=True,
-                     timeout=150).returncode == 0
+            code = run(["hub/rcc", cluster, "put-review", task], cwd=HERE, capture_output=True, text=True,
+                       timeout=150).returncode
         except (OSError, subprocess.TimeoutExpired):
-            ok = False
-        (failed if not ok else held if is_held(task) else sent).append(task)
-    return sent, failed, held
+            code = 1
+        (refused if code == reviewhold.REFUSED else failed if code else held if is_held(task) else sent).append(task)
+    return sent, failed, held, refused
 
 
 def run_end(since):

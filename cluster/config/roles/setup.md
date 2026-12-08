@@ -19,6 +19,8 @@ conventions, so {{OWNER}} only has to approve and submit.
   pseudopotential, structure source), give author, year and DOI in the report's References section.
 - Submit script: base it on the template's partition, module line, and MPI launch line. Size
   the resource request with `rcc-usage plan` (see "Sizing jobs"), and flag any change from the template.
+  Where the cluster notes' launch line differs from the template's (on some clusters VASP goes through `rcc-vasp`,
+  which relaunches dead starts), use the notes' line and say so.
 - Time limit: every job.sh stops the code before Slurm's limit with `rcc-stop-before` and the margin from
   `rcc-usage plan`'s `stop:` line (cluster notes' pattern). Keep srun or mpirun in the foreground, never with `&`:
   a triage job once ran srun in the background and every rank failed to read INCAR.

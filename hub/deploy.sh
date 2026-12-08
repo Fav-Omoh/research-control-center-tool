@@ -40,7 +40,7 @@ if [ -d "$HERE/hub/lab/memory/cluster" ]; then                           # the r
 fi
 # chmod 700: task folders hold POTCARs, so the kit is owner-only (after rsync, which copies modes).
 ssh "$CLUSTER" "cd $REMOTE_RCC && chmod 700 . && chmod +x bin/* hooks/guard.py && mkdir -p tasks .tmp \
-  && for t in hooks/test_guard.py station/test_qe.py station/test_viz.py station/test_stage.py; do printf '%s: ' \$t; TMPDIR=\$PWD/.tmp python3 \$t | tail -1; done; rm -rf .tmp"
+  && for t in hooks/test_guard.py station/test_qe.py station/test_steps.py station/test_viz.py station/test_stage.py station/test_vasp_launch.py; do printf '%s: ' \$t; TMPDIR=\$PWD/.tmp python3 \$t | tail -1; done; rm -rf .tmp"
 # Restart a running station so it runs the new code.
 if ssh "$CLUSTER" "$REMOTE_RCC/bin/rcc-station status" | grep -q "^station   RUNNING"; then
   # Wait until the old station has really exited (it may be mid-check, or on another login node).

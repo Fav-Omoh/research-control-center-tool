@@ -458,6 +458,30 @@ expect("rcc-usage plan with nosym from a symmetric record: 260 k and says no sym
        e.get("nk") == 260 and e.get("no_symfree") is True, e)
 e = plan.estimate(os.path.join(ROOT, "pw-scf"), [pw_rec])[0]
 expect("rcc-usage plan with symmetry: no such note", e.get("nk") == 20 and e.get("no_symfree") is False, e)
+expect("the estimate keeps the record's k count (KPAR passes are counted against it)", e.get("nk_ref") == pw_rec["system"]["nkpts"], e)
+
+# KPAR and the irreducible k count (2026-12-08): two 135-atom VASP relaxations with 6 k got KPAR 4, NCORE 4 at 96 cores,
+# counted as 1.5 passes over the k-points; VASP runs 2, as on KPAR 3, on smaller groups. A scaling test of that cell
+# (2026-10-19, below) measured 96 cores KPAR 3 NCORE 8 and 128 cores KPAR 2 NCORE 8 as the best.
+scaling = [(32, 4, 2, 112.95), (64, 8, 2, 61.32), (96, 8, 3, 39.68), (128, 8, 2, 32.82)]
+er = {"p": {"code": "vasp", "class": "semilocal"}, "nbands": 608, "nk": 6, "nk_ref": 6, "k_ref": 2, "r_ref": 64, "s_ref": 61.32,
+      "serial": plan.serial_from_rows(scaling, 64), "steps": 1, "startup": 0, "mem_kb": lambda r: r * 0.26 * 1024 ** 2}
+model = {(r, k, c): plan.layout_time(er, r, k, c) for r, c, k, _ in scaling}
+expect("KPAR passes: the model is within 6 % of each measured layout", all(abs(model[(r, k, c)] / s - 1) < 0.06
+       for r, c, k, s in scaling), {key: round(v, 1) for key, v in model.items()})
+expect("KPAR passes: 6 k on KPAR 4 takes as many passes as KPAR 3 and is slower at 96 cores",
+       plan.k_passes(6, 4) == plan.k_passes(6, 3) == 2 and plan.layout_time(er, 96, 4, 4) > plan.layout_time(er, 96, 3, 8))
+expect("KPAR passes: 6 k at 96 cores leaves out KPAR 4 and offers 3 and 6",
+       {k for k, _ in plan.parallel_settings(er, 96)} == {1, 2, 3, 6}, plan.parallel_settings(er, 96))
+expect("KPAR passes: 7 k keeps KPAR 4 (2 passes against KPAR 2's 4)", 4 in {k for k, _ in plan.parallel_settings(dict(er, nk=7), 64)})
+expected = {96: (3, 8), 128: (2, 8)}
+got = {r: plan.fastest([(plan.layout_time(er, r, k, c), k, c) for k, c in plan.parallel_settings(er, r)])[1:] for r in expected}
+expect("KPAR passes: 96 cores run KPAR 3 NCORE 8 and 128 cores KPAR 2 NCORE 8, as measured", got == expected, got)
+one_node = {"default": "shared", "partitions": {"shared": {"cores_per_node": 128, "max_cores_per_job": 127, "mem_per_node_gb": 243,
+           "max_nodes": 1, "max_hours": 48, "charge": "per-core", "gb_per_core_free": 2}}}
+pick = plan.choose(dict(er, steps=300, startup=90), one_node)[0]
+expect("KPAR passes: rcc-usage plan picks KPAR 2 or 3 at 96 to 128 cores for that relaxation on a 127-core shared partition",
+       pick and 96 <= pick["ranks"] <= 128 and pick["kpar"] in (2, 3), pick)
 
 # Array splits (plan.job_groups): ZEO002's case arms name a cell (CELL=p333) and the steps are built as $CELL/$S;
 # folder lists and NAME=(...) arrays indexed by the array id still read as before.
@@ -747,6 +771,13 @@ expect("script: COMPLETED with its done marker is finished", r["converged"] and 
 r = vasp_check.check(sd, "702", "TIMEOUT", "0:15", code="script")
 expect("script: a time limit isn't finished, even with a marker left from before", not r["converged"], r["reasons"])
 expect("script: the summary says so", vasp_check.summary(vasp_check.check(sd, "701", "COMPLETED", "0:0", code="script")).startswith("Converged (script)"))
+# The template runs the program in run/: the reason quotes its log from there, not an older one from a triage attempt.
+sr = folder("script-run", {"job.sh": "#!/bin/bash\n", "run/md.log": "step 100\nFatal error: out of memory\n",
+                           "triage-1/old.log": "older attempt\n", ".rcc/x.log": "hidden\n"})
+os.utime(os.path.join(sr, "run", "md.log"), (1, 1))
+r = vasp_check.check(sr, "703", "FAILED", "1:0", code="script")
+expect("script: the reason quotes the program's log in run/", "run/md.log ends: step 100 | Fatal error: out of memory" in " ".join(r["reasons"]), r["reasons"])
+expect("script: no log anywhere says so", "no *.log" in " ".join(vasp_check.check(folder("script-nolog", {"job.sh": ""}), "704", "FAILED", "1:0", code="script")["reasons"]))
 
 shutil.rmtree(ROOT)
 print("\n{} failure(s), python {}".format(len(failures), sys.version.split()[0]))

@@ -2,8 +2,11 @@
 that choice (the approval card's resource check), and reading a scaling test (rcc-usage scaling).
 
 Per SCF step, time on r ranks with KPAR k (QE: -nk pools) is modelled as
-    s(r, k) = s_ref * (a / 3 + (2a / 3) * k_ref / k + (1 - a) * (r_ref / r) * band_rounding)
-s_ref comes from the ledger's estimate at the nearest record's rank count r_ref (as rcc-usage like makes it).
+    s(r, k) = s_ref * (a / 3 + (2a / 3) * passes + (1 - a) * (r_ref / r) * band_rounding * passes * k / k_ref)
+    passes = (ceil(nk / k) / nk) / (ceil(nk_ref / k_ref) / nk_ref)      (k_ref / k when both divide evenly)
+s_ref comes from the ledger's estimate at the nearest record's rank count r_ref (as rcc-usage like makes it), which
+ran nk_ref irreducible k-points on KPAR k_ref. A group works through whole k-points, so 6 k on KPAR 4 takes 2 passes as on
+KPAR 3, with groups idle in the last one (the passes * k / k_ref factor).
 a is the share of a step that doesn't shrink with more ranks: from the system's scaling test (its page's
 "## Scaling" table), else assumed 0.15. (Not from the ledger: its records ran on a narrow range of rank
 counts, so they show how cost grows with cell size, not with ranks.) k-point groups (KPAR) split
@@ -160,7 +163,8 @@ def estimate(calc_dir, recs):
         out.append({"p": p, "dir": calc_dir, "steps": steps, "steps_how": how, "s_ref": s_ref, "r_ref": r_ref,
                     "same_cell": bool(own_cell), "steps_assumed": "assumed" in (how or ""),
                     "scf_per_ionic": usage.scf_per_ionic(bucket) if p["code"] == "vasp" and p["calc"] == "relax" else None,
-                    "k_ref": r["parallel"].get("kpar") or 1, "serial": serial, "serial_source": source, "mem_kb": mem,
+                    "k_ref": r["parallel"].get("kpar") or 1, "nk_ref": max(1, int(round(r["system"].get("nkpts") or pl["nkpts"]))),
+                    "serial": serial, "serial_source": source, "mem_kb": mem,
                     "nk": max(1, int(round(pl["nkpts"]))), "nbands": max(1, int(round(pl["nbands"]))),
                     "startup": usage.median(usage.startup_by_job(bucket)) or 30.0, "near": r["task"].split("-")[0] + " " + r["dir"],
                     # nosym/noinv: a record ran without symmetry when it kept at least half its mesh (time reversal at most)
@@ -170,26 +174,47 @@ def estimate(calc_dir, recs):
     return out
 
 
+def k_passes(nk, kpar):
+    """k-points the busiest k-point group (QE: pool) works through. VASP and pw.x hand out whole k-points, so
+    6 k on KPAR 4 takes 2 passes, as on KPAR 3, on smaller groups."""
+    return int(math.ceil(nk / float(max(1, min(kpar, nk)))))
+
+
 def layout_time(e, ranks, kpar, ncore):
     groups = max(1, ranks // (kpar * ncore))                    # band groups VASP spreads NBANDS over
     rounded = math.ceil(e["nbands"] / float(groups)) * groups / float(e["nbands"]) if e["p"]["code"] == "vasp" else 1.0
     a = e["serial"]
-    s = e["s_ref"] * (a / 3.0 + (2 * a / 3.0) * e["k_ref"] / float(kpar) + (1 - a) * e["r_ref"] / float(ranks) * rounded)
+    # each group's share of the k-points, against the reference run's (k_ref / kpar when both divide evenly)
+    nk, nk_ref = e["nk"], e.get("nk_ref") or e["nk"]
+    passes = (k_passes(nk, kpar) / float(nk)) / (k_passes(nk_ref, e["k_ref"]) / float(nk_ref))
+    idle = passes * kpar / float(e["k_ref"])                    # > 1 when KPAR leaves groups idle in the last pass
+    s = e["s_ref"] * (a / 3.0 + (2 * a / 3.0) * passes + (1 - a) * e["r_ref"] / float(ranks) * rounded * idle)
     return e["steps"] * s + e["startup"]
 
 
 def parallel_settings(e, ranks):
     """(KPAR, NCORE) choices that suit this rank count: k-point groups of at least 4 ranks, NCORE about
-    the square root of the group (1 for hybrids, as STANDARDS.md says)."""
+    the square root of the group (1 for hybrids, as STANDARDS.md says). KPAR is a power of two or divides the
+    irreducible k-points; one that takes as many passes over them as a smaller KPAR is left out (6 k: KPAR 3, not 4)."""
     hybrid = e["p"]["class"].startswith("hybrid")
+    nk = e["nk"]
+    fit = [k for k in sorted({1, 2, 4, 8, 16} | {d for d in range(3, 17) if nk % d == 0})
+           if k <= nk and not ranks % k and (ranks // k >= 4 or k == 1)]
     out = []
-    for k in (1, 2, 4, 8, 16):
-        if k > e["nk"] or ranks % k or (ranks // k < 4 and k > 1):
+    for k in fit:
+        if any(j < k and k_passes(nk, j) == k_passes(nk, k) for j in fit):
             continue
         g = ranks // k
         ncore = 1 if hybrid or e["p"]["code"] != "vasp" else max([c for c in (1, 2, 4, 8, 16) if g % c == 0 and c * c <= 2 * g] or [1])
         out.append((k, ncore))
     return out or [(1, 1)]
+
+
+def fastest(choices):
+    """The (seconds, KPAR, NCORE) to run among choices: the fewest k-point groups within 5 % of the fastest. The
+    model is 2 to 5 % off a measured scaling test, and more groups need more memory per rank, which it doesn't price."""
+    quickest = min(t for t, _, _ in choices)
+    return min((x for x in choices if x[0] <= 1.05 * quickest), key=lambda x: (x[1], x[0]))
 
 
 def cost(part, ranks, nodes, mem_gb, hours):
@@ -208,19 +233,13 @@ def layouts(e, name, part):
         nodes = int(math.ceil(ranks / float(part["cores_per_node"])))
         if ranks % nodes or (part.get("charge") == "whole-node" and ranks != nodes * part["cores_per_node"]):
             continue
-        for kpar, ncore in parallel_settings(e, ranks):
-            t = layout_time(e, ranks, kpar, ncore)
-            mem_gb = e["mem_kb"](ranks) / 1024.0 ** 2
-            if mem_gb / nodes > 0.9 * part["mem_per_node_gb"]:
-                continue
-            out.append({"partition": name, "ranks": ranks, "nodes": nodes, "per_node": ranks // nodes, "kpar": kpar, "ncore": ncore,
-                        "hours": t / 3600.0, "mem_gb": mem_gb, "cost": cost(part, ranks, nodes, mem_gb, t / 3600.0)})
-    best = {}                                                    # the fastest KPAR/NCORE for each rank count
-    for l in out:
-        key = (l["partition"], l["ranks"])
-        if key not in best or l["hours"] < best[key]["hours"]:
-            best[key] = l
-    return sorted(best.values(), key=lambda l: l["ranks"])
+        mem_gb = e["mem_kb"](ranks) / 1024.0 ** 2
+        if mem_gb / nodes > 0.9 * part["mem_per_node_gb"]:
+            continue
+        t, kpar, ncore = fastest([(layout_time(e, ranks, k, c), k, c) for k, c in parallel_settings(e, ranks)])
+        out.append({"partition": name, "ranks": ranks, "nodes": nodes, "per_node": ranks // nodes, "kpar": kpar, "ncore": ncore,
+                    "hours": t / 3600.0, "mem_gb": mem_gb, "cost": cost(part, ranks, nodes, mem_gb, t / 3600.0)})
+    return out
 
 
 def choose(e, sp, within_h=12.0, partition=None):
@@ -450,7 +469,7 @@ def folder_time(x, ranks, best=False):
         if x["p"]["code"] == "qe":
             k = qe_pools(x["dir"])
         return layout_time(x, ranks, min(k, x["nk"]), c), k, c
-    return min((layout_time(x, ranks, k, c), k, c) for k, c in parallel_settings(x, ranks))
+    return fastest([(layout_time(x, ranks, k, c), k, c) for k, c in parallel_settings(x, ranks)])
 
 
 def job_layouts(groups, name, part):

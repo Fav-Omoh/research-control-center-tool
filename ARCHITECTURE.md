@@ -173,7 +173,10 @@ calls them. Codes are registered in `hub/systems.py` (`CODES`, `PROGRAMS`) and `
     and, during a run, holds the upload in `hub/lab/review-hold.json`; each refresh sends the held ones whose run
     ended (every 10 min at most per task if a try fails). Uploads keep the review's own time (`scp -p`), so a
     review written during step 8 leaves step 8's report waiting for its own review. `fetch` keeps a local review
-    newer than the cluster's (`--update`) and says whether it is held or still to upload.
+    newer than the cluster's (`--update`) and says whether it is held or still to upload. `put-review` refuses
+    (exit 3, naming the reports) when the review's time would cover a report the last fetch didn't copy: the same
+    SSH call lists the task's report times, compared with the fetched copies in whole seconds. It drops any
+    hold then, and the banner says the review stayed here; the report keeps waiting for his next review.
 - **Cluster checks:** it restarts a station that died (at most once per 15 min, never one stopped on
   purpose). When `STANDARDS.md`, a system page or the researchers' memory changes, it syncs them to both clusters.
 
@@ -605,10 +608,13 @@ calls them. Codes are registered in `hub/systems.py` (`CODES`, `PROGRAMS`) and `
   - `usage.py`: the ledger `run/usage.jsonl` and `rcc-usage` (every QE program recorded);
   - `plan.py`: layout and cost planner, and the approval card's resource check (QE: `-nk` pools; `nosym` counts
     k-points with time reversal only, `noinv` without it, and the plan says when no record ran without symmetry; ph.x,
-    hp.x and neb.x sized from the pw.x run they build on, by a rough rule until records exist). It warns, without
+    hp.x and neb.x sized from the pw.x run they build on, by a rough rule until records exist). A static run's SCF
+    steps come from converged records of similar cells: with vacuum or without as the planned cell (`usage.vacuum_dirs`),
+    then same elements and comparable size; a cell with vacuum sized from other sizes takes at least 45. It warns, without
     blocking, about a job.sh that runs VASP or a QE program without `rcc-stop-before` ("No stop timer"), also when
     there are no records to size it from;
-  - `test_qe.py`: self-test of the QE checks and parsers; `test_viz.py`: `rcc-structure`'s readers, the grid reduction
+  - `test_qe.py`: self-test of the QE checks and parsers; `test_steps.py`: vacuum detection and the SCF step count
+    from similar cells; `test_viz.py`: `rcc-structure`'s readers, the grid reduction
     (against a brute-force average), the density file, manifests, runs in order and the fences; `test_stage.py`: stage-out order and atomic copies,
     `rcc-stop-before`'s timing and stop files, the station's repair and the clean-stop checks, on a throwaway kit
     copy (`hub/deploy.sh` runs all three with the guard's).

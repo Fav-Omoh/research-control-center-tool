@@ -208,7 +208,7 @@ def keep_when_done(proc, part, final, what, todo=None, then=None, auto=False):
     def wait():
         proc.wait()
         try:
-            sent, failed, held = send_reviews()
+            sent, failed, held, refused = send_reviews()
             if os.path.isfile(part) and os.path.getsize(part) > 0:
                 history = os.path.join(LAB, "history")
                 os.makedirs(history, exist_ok=True)
@@ -232,10 +232,11 @@ def keep_when_done(proc, part, final, what, todo=None, then=None, auto=False):
                 else:
                     text = "The {} run ended without output; the previous one is still on the panel.".format(name)
                 extra = then(None) if then else None
-                hub.notify("Lab master", " ".join(x for x in (text, sent_note(sent, failed, held), extra) if isinstance(x, str) and x))
+                hub.notify("Lab master", " ".join(x for x in (text, sent_note(sent, failed, held, refused), extra)
+                                                  if isinstance(x, str) and x))
                 return
-            if failed or held:                              # a finished run: only a failed or held upload needs saying
-                hub.notify("Lab master", sent_note(sent, failed, held))
+            if failed or held or refused:                   # a finished run: only an upload that didn't go needs saying
+                hub.notify("Lab master", sent_note(sent, failed, held, refused))
         finally:
             hub.refresh_now.set()
     threading.Thread(target=wait, daemon=True).start()
@@ -244,25 +245,28 @@ def keep_when_done(proc, part, final, what, todo=None, then=None, auto=False):
 def send_reviews():
     """Upload the reviews he finished that the cluster still lists as unreviewed, checked against the clusters as
     they are now (not the panel's last copy: a report that just arrived must not count as reviewed). Returns
-    (sent, failed, held) task ids (held: its researcher is running, hub/reviewhold.py); logged when there were any."""
+    (sent, failed, held, refused) task ids (held: its researcher is running; refused: a report he hasn't fetched would
+    have counted as reviewed, hub/reviewhold.py); logged when there were any."""
     if DRY_RUN:
-        return [], [], []
+        return [], [], [], []
     try:
         if not reviewsend.unsent(cached_state()):           # the panel's copy says nothing waits: no SSH needed
-            return [], [], []
+            return [], [], [], []
         fresh = {"floors": {name: ui_state.cluster_state(name, rcc) for name, rcc in ui_state.CLUSTERS.items()}}
         todo = reviewsend.unsent(fresh)
-        sent, failed, held = reviewsend.send(todo)
+        sent, failed, held, refused = reviewsend.send(todo)
     except Exception as exc:                            # never in the way of the run's own ending
         print("sending his reviews failed:", exc)
-        return [], [], []
+        return [], [], [], []
     if todo:
         log({"action": "reviews-sent", "ok": not failed, "tasks": sent, "failed": failed, "held": held,
-             "message": "Sent his unsent reviews to the cluster: {}{}{}.".format(
+             "refused": refused, "message": "Sent his unsent reviews to the cluster: {}{}{}{}.".format(
                  ", ".join(taskid.short(t) for t in sent) or "none",
                  "; held while the researcher runs: " + ", ".join(taskid.short(t) for t in held) if held else "",
+                 "; kept, a newer report there not fetched: " + ", ".join(taskid.short(t) for t in refused)
+                 if refused else "",
                  "; failed: " + ", ".join(taskid.short(t) for t in failed) if failed else "")})
-    return sent, failed, held
+    return sent, failed, held, refused
 
 
 def send_held(state):
@@ -275,11 +279,13 @@ def send_held(state):
         return
 
     def go():
-        sent, failed, held = reviewsend.send(todo)
-        if sent or failed:
+        sent, failed, held, refused = reviewsend.send(todo)
+        if sent or failed or refused:
             log({"action": "held-reviews-sent", "ok": not failed, "tasks": sent, "failed": failed, "held": held,
-                 "message": "Sent his reviews held while a researcher ran: {}{}.".format(
+                 "refused": refused, "message": "Sent his reviews held while a researcher ran: {}{}{}.".format(
                      ", ".join(taskid.short(t) for t in sent) or "none",
+                     "; not sent, a newer report there he hasn't fetched (his next review covers it): " +
+                     ", ".join(taskid.short(t) for t in refused) if refused else "",
                      "; failed, tried again in 10 min: " + ", ".join(taskid.short(t) for t in failed) if failed else "")})
         if sent:
             hub.notify("Lab master", "The hub uploaded his review{} of {}, held while the researcher ran.".format(
@@ -288,12 +294,14 @@ def send_held(state):
     threading.Thread(target=go, daemon=True).start()
 
 
-def sent_note(sent, failed, held=()):
+def sent_note(sent, failed, held=(), refused=()):
     """The banner's sentence about reviews the hub uploaded for him, or ""."""
     short = lambda ts: ", ".join(taskid.short(t) for t in ts)
     return " ".join(x for x in (
         "The hub sent the reviews he had finished ({}) to the cluster.".format(short(sent)) if sent else "",
         "His review of {} waits while the researcher runs; the hub uploads it when the run ends.".format(short(held)) if held else "",
+        "His review of {} stayed here: a newer report there he hasn't fetched would have counted as reviewed; his "
+        "next review covers both.".format(short(refused)) if refused else "",
         "Sending {} failed (is the SSH connection open?); it goes with his next run.".format(short(failed)) if failed else "") if x)
 
 

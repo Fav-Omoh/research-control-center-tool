@@ -67,10 +67,10 @@ class UnsentTest(unittest.TestCase):
 
         def run(args, **kw):
             calls.append(args)
-            return R(1 if args[3] == "B" else 0)
-        todo = [("alpha", "A"), ("beta", "B"), ("beta", "C")]
+            return R({"B": 1, "D": reviewsend.reviewhold.REFUSED}.get(args[3], 0))
+        todo = [("alpha", "A"), ("beta", "B"), ("beta", "C"), ("beta", "D")]
         self.assertEqual(reviewsend.send(todo, run=run, is_held=lambda t: t == "C"),   # C's researcher is running
-                         (["A"], ["B"], ["C"]))
+                         (["A"], ["B"], ["C"], ["D"]))                 # D: a report there he hasn't fetched
         self.assertEqual(calls[0], ["hub/rcc", "alpha", "put-review", "A"])
 
     def test_run_end(self):

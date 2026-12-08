@@ -51,7 +51,7 @@ TOOL_FILES = {".gitignore", "LICENSE", "README.md", "ARCHITECTURE.md", "BOUNDARI
               "hub/literature/ROLE.md", "hub/literature/settings.json", "hub/literature/guard.py",
               "hub/lab/nightly/ROLE.md", "hub/lab/nightly/settings.json", "hub/lab/notes/README.md"}
 NEVER = re.compile(r"^(results/|cluster/tasks/|hub/drafts/|hub/library/|site\.env$)|"
-                   r"^cluster/config/clusters/(?!cluster\.example\.)|board\.json$|\.pdf$|^ui/local\.js$")
+                   r"^cluster/config/clusters/(?!cluster\.example\.)|board\.json$|\.pdf$|^ui/local\.js$|^setup/rcc-setup/evals/")
 MUSIC_SAMPLES = ("holizna-tokyo-sunset.m4a", "bach-goldberg-aria.mp3")   # two tracks to start with (CREDITS.md: the rest)
 ASSET_DOCS = ("assets/music/CREDITS.md", "assets/sfx/CREDITS.md")
 BINARY = (".glb", ".gltf", ".bin", ".png", ".jpg", ".mp3", ".m4a", ".wav", ".ogg")

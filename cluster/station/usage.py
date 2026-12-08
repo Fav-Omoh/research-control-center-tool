@@ -217,7 +217,8 @@ def scan_vasp(calc_dir):
                        "natoms": d["natoms"], "volume_A3": d["volume"], "nelect": d["nelect"],
                        "nbands": d["nbands"], "nkpts": d["nkpts"], "nkpts_full": d["nkpts_full"],
                        "kmesh_points": kmesh_points(calc_dir), "ispin": d["ispin"] or 1,
-                       "encut_eV": d["encut"], "npw": d["npw"], "nplwv": d["nplwv"]},
+                       "encut_eV": d["encut"], "npw": d["npw"], "nplwv": d["nplwv"],
+                       "vacuum_dirs": cell_vacuum("vasp", calc_dir)},
             "parallel": {"ranks": d["ranks"], "nodes": d["nodes"], "kpar": d["kpar"] or 1, "ncore": d["ncore"]},
             "run": {"elapsed_s": d["elapsed_s"], "cpu_s": d["cpu_s"], "ionic_steps": d["ionic_steps"],
                     "scf_steps": d["scf_steps"], "mem_rank_kb": d["mem_rank_kb"],
@@ -336,7 +337,7 @@ def scan_qe(calc_dir, name):
                        "nbands": d["nbands"], "nkpts": d["nkpts"] and d["nkpts"] // (2 if nspin == 2 else 1),
                        "nkpts_full": pairs or nk_full, "kmesh_points": nk_full, "ispin": nspin or 1, "encut_eV": round(d["ecutwfc"] * 13.605693, 1)
                        if d["ecutwfc"] else None, "ecutwfc_Ry": d["ecutwfc"], "ecutrho_Ry": d["ecutrho"],
-                       "npw": d["npw"], "nplwv": d["nplwv"]},
+                       "npw": d["npw"], "nplwv": d["nplwv"], "vacuum_dirs": cell_vacuum("qe", calc_dir, name)},
             "parallel": {"ranks": d["ranks"], "nodes": d["nodes"], "kpar": d["npool"], "ncore": None},
             "run": {"elapsed_s": d["elapsed_s"], "cpu_s": d["cpu_s"], "ionic_steps": d["ionic_steps"],
                     "scf_steps": d["scf_steps"], "mem_rank_kb": d["mem_rank_mb"] and round(d["mem_rank_mb"] * 1024),
@@ -731,6 +732,55 @@ def det3(m):
             + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]))
 
 
+VACUUM_A = 6.0          # an atom-free stretch wider than this across the cell is vacuum (a van der Waals gap is ~3.5 Å)
+
+
+def vacuum_dirs(lattice, frac):
+    """How many cell directions hold vacuum (a slab 1, a wire 2, a molecule in a box 3): along each, the widest
+    stretch with no atom in it, measured between lattice planes, against VACUUM_A. None without positions."""
+    vol = abs(det3(lattice)) if lattice else 0
+    if not vol or not frac:
+        return None
+    count = 0
+    for i in range(3):
+        a, b = lattice[(i + 1) % 3], lattice[(i + 2) % 3]
+        area = math.sqrt(sum((a[(k + 1) % 3] * b[(k + 2) % 3] - a[(k + 2) % 3] * b[(k + 1) % 3]) ** 2 for k in range(3)))
+        xs = sorted(f[i] % 1.0 for f in frac)
+        gap = max([y - x for x, y in zip(xs, xs[1:])] + [xs[0] + 1.0 - xs[-1]])
+        count += gap * vol / area > VACUUM_A
+    return count
+
+
+def cell_vacuum(code, calc_dir, name=None):
+    """vacuum_dirs of the cell a calculation folder starts from (VASP's POSCAR, pw.x's input), or None."""
+    try:
+        if code == "vasp":
+            s = read_poscar(calc_dir)
+            return vacuum_dirs(s[0], s[1]) if s else None
+        path = os.path.join(calc_dir, name or "")
+        s = qe_io.structure_from_input(path) if name and os.path.isfile(path) else None
+        return vacuum_dirs(s["lattice"], s["frac"]) if s else None
+    except (OSError, ValueError, KeyError, IndexError, TypeError, ZeroDivisionError):
+        return None
+
+
+_VACUUM = {}
+
+
+def record_vacuum(r):
+    """vacuum_dirs of a ledger record's cell: recorded since 2026-12-08; for older records, read from the input
+    still in its task folder (None when that's gone)."""
+    s = r.get("system") or {}
+    if "vacuum_dirs" in s:
+        return s["vacuum_dirs"]
+    key = (r.get("task"), r.get("dir"), r.get("file"))
+    if key not in _VACUUM:
+        d = os.path.join(TASKS, r.get("task") or "", r.get("dir") or "")
+        f = r.get("file") or ""
+        _VACUUM[key] = cell_vacuum(r.get("code"), d, f[:-4] + ".in" if f.endswith(".out") else None)
+    return _VACUUM[key]
+
+
 def symmetry_ops(lattice, frac, types, tol=1e-3):
     """Rotations (fractional, integer) of the crystal: lattice point-group operations that map
     every atom onto one of its own species for some translation. Enough to reduce a k-mesh."""
@@ -887,7 +937,8 @@ def planned_vasp(calc_dir):
             "natoms": sum(species.values()) or None, "volume": volume, "encut": num(incar.get("ENCUT")),
             "kmesh": kmesh_points(calc_dir), "kmesh_explicit": not mesh_shift and bool(kmesh_points(calc_dir)),
             "nk_irr": nk_irr, "ispin": ispin, "nbands": vasp_check.as_int(incar.get("NBANDS"), 0) or None, "nsw": nsw,
-            "nelm": vasp_check.as_int(incar.get("NELM"), 60)}
+            "nelm": vasp_check.as_int(incar.get("NELM"), 60),
+            "vacuum_dirs": vacuum_dirs(structure[0], structure[1]) if structure else None}
 
 
 def planned_qe(calc_dir, name):
@@ -934,6 +985,7 @@ def planned_qe(calc_dir, name):
             "nsw": int(control.get("nstep", 50) or 50) if calc in ("relax", "vc-relax") else 0,
             "nelm": int(inp["namelists"].get("electrons", {}).get("electron_maxstep", 100) or 100),
             "pairs": pairs, "file": name, "structure": structure,
+            "vacuum_dirs": vacuum_dirs(structure["lattice"], structure["frac"]) if structure else None,
             "symmetry": "none" if system.get("nosym") is True and system.get("noinv") is True else "time reversal only"
             if system.get("nosym") is True else "no time reversal" if system.get("noinv") is True else None}
 
@@ -1146,26 +1198,74 @@ def scf_per_ionic(recs):
     return max(6, median([(r["run"]["scf_steps"] - static) / max(1, r["run"]["ionic_steps"] - 1) for r in rel]) or 8)
 
 
+# A cell with vacuum (slab, wire, molecule in a box) and no records like it: 2026-12-08's ledger had molecules in boxes
+# and oxide slabs at 25 to 58 SCF steps (median ~43) against bulk crystals' 13 to 17, and a 160-atom perovskite slab,
+# sized on the bulk 15, stopped at its 2 h cap after 36 of ~46.
+VACUUM_SCF_STEPS = 45
+
+
+def converged_static(r):
+    """A static run (VASP static, pw.x scf) whose SCF step count is the one it needed: pw.x printed its energy ("!"); a
+    run stopped by its time limit counts only the steps it got to."""
+    run = r.get("run") or {}
+    return r.get("calc") in ("static", "scf") and bool(run.get("scf_steps")) and (r.get("code") != "qe" or bool(run.get("ionic_steps")))
+
+
+def similar_static(p, recs):
+    """(SCF steps, how) for a static run in p's cell, and a relaxation's first ionic step: the median of static records
+    with vacuum when p's cell has vacuum, or without when it hasn't; of those, the same elements and comparable size
+    (atoms within 3x) first, then comparable size, then the same elements, then any. A cell with vacuum sized from
+    records of other sizes takes at least VACUUM_SCF_STEPS, and VACUUM_SCF_STEPS when there are none. None when p's
+    cell couldn't be read, or it's bulk and the ledger has no bulk static records."""
+    vac = p.get("vacuum_dirs")
+    if vac is None:
+        return None
+    pool = [r for r in recs if converged_static(r) and record_vacuum(r) is not None and (record_vacuum(r) > 0) == (vac > 0)]
+    n, elements = p.get("natoms"), set(p.get("species") or {})
+    near = [r for r in pool if n and (r.get("system") or {}).get("natoms") and 1 / 3.0 <= n / float(r["system"]["natoms"]) <= 3]
+    same = lambda rs: [r for r in rs if set((r.get("system") or {}).get("species") or {}) == elements]
+    for group, what, close in ((same(near), "same elements, comparable size", True), (near, "comparable size", True),
+                               (same(pool), "same elements, other sizes", False), (pool, "other elements and sizes", False)):
+        if group:
+            steps = int(round(median([r["run"]["scf_steps"] for r in group])))
+            many = "s" if len(group) > 1 else ""
+            how = "as {} {} ({})".format(len(group), "record{} with vacuum".format(many) if vac else "bulk record" + many, what)
+            if vac and not close and steps < VACUUM_SCF_STEPS:
+                return VACUUM_SCF_STEPS, how + " gave {}; at least {} assumed with vacuum".format(steps, VACUUM_SCF_STEPS)
+            return steps, how
+    if vac:
+        return VACUUM_SCF_STEPS, "assumed for a cell with vacuum: no such records yet"
+    return None
+
+
 def planned_steps(p, recs, family=()):
-    """SCF steps to expect: from records of the same calc kind, or rule of thumb. For a relaxation, the ionic steps
-    come from the same system's relaxations (family) when it has any, else from the ledger's, at least 20; capped by
-    the input's NSW or nstep (QE's default 50)."""
-    static = static_scf_steps(recs)
+    """SCF steps to expect: from records of the same calc kind, or rule of thumb. A static run's steps (and a
+    relaxation's first ionic step's) come from records of similar cells when the planned cell could be read (see
+    similar_static). For a relaxation, the ionic steps come from the same system's relaxations (family) when it has
+    any, else from the ledger's, at least 20; capped by the input's NSW or nstep (QE's default 50)."""
+    first = similar_static(p, recs) if p.get("calc") in ("static", "scf", "relax") else None
+    static = first[0] if first else static_scf_steps(recs)
+    note = "; first {}, {}".format(first[0], first[1]) if first else ""
     if p["calc"] == "relax":
         cap = p["nsw"] or (50 if p["code"] == "qe" else 30)
         own = [r for r in family if r["calc"] == "relax" and r["run"].get("ionic_steps")]
         if own:
             ionic = min(cap, int(round(median([r["run"]["ionic_steps"] for r in own]))))
             later = scf_per_ionic(list(family)) if len(own) else scf_per_ionic(recs)
-            return int(round(static + (ionic - 1) * later)), "{} ionic steps (as this system's relaxations) x ~{:.0f} SCF".format(ionic, later)
+            return int(round(static + (ionic - 1) * later)), "{} ionic steps (as this system's relaxations) x ~{:.0f} SCF{}".format(
+                ionic, later, note)
         rel = [r for r in recs if r["calc"] == "relax" and r["run"].get("ionic_steps")]
         ionic = min(cap, max(20, median([r["run"]["ionic_steps"] for r in rel]) or 0))
         later = scf_per_ionic(recs)
-        return int(round(static + (ionic - 1) * later)), "{} ionic steps (assumed) x ~{:.0f} SCF".format(ionic, later)
-    same = median([r["run"]["scf_steps"] for r in recs if r["calc"] == p["calc"] and r["run"].get("scf_steps")])
+        return int(round(static + (ionic - 1) * later)), "{} ionic steps (assumed) x ~{:.0f} SCF{}".format(ionic, later, note)
+    if first:
+        same, how = first
+    else:
+        same, how = median([r["run"]["scf_steps"] for r in recs if r["calc"] == p["calc"] and r["run"].get("scf_steps")]), \
+            "as in similar records"
     if p.get("nelm") and p["nelm"] < (same or static):             # a fixed step count (a scaling test's NELM 8)
         return p["nelm"], "NELM = {}".format(p["nelm"])
-    return int(same or static), "as in similar records"
+    return int(same or static), how
 
 
 def cmd_like(args):

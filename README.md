@@ -147,8 +147,15 @@ Then talk to the lab master from the side panel, or `hub/labmaster` in Terminal.
 ## Keeping your copy private
 
 Once it's set up, this folder holds your lab: results, threads, memory, standards and `site.env`. If you cloned it
-from GitHub, `git remote rename origin upstream`: `git pull upstream main` still brings tool updates, and your lab
-has nowhere to be pushed. Commit your lab locally as you work.
+from GitHub, close the way out before you fill anything in:
+
+```
+git remote rename origin upstream
+git remote set-url --push upstream no-push
+```
+
+`git pull upstream main` still brings tool updates, and a `git push` fails instead of sending your lab anywhere.
+Commit your lab locally as you work.
 
 `hub/tool_backup.py` publishes the tool part of a working lab to a GitHub repository like this one: only committed
 tool files and the office's assets, never `site.env`, your cluster configs or the lab's records, and it refuses any

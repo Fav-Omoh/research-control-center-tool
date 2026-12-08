@@ -19,12 +19,14 @@ BIG_FILE = 5 * 1024 * 1024
 
 def owner():
     """RCC_OWNER from the kit's config/local.env (hub/deploy.sh adds it from site.env): who approves jobs."""
-    try:
-        for line in open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "local.env")):
-            m = re.match(r'\s*(?:export\s+)?RCC_OWNER="([^"]*)"', line)
-            if m and m.group(1):
-                return m.group(1)
-    except OSError:
+    try:                                       # UTF-8 whatever the locale: a name like Jiménez under LANG=C
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "local.env"),
+                  encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.match(r'\s*(?:export\s+)?RCC_OWNER="([^"]*)"', line)
+                if m and m.group(1):
+                    return m.group(1)
+    except Exception:
         pass
     return "PI"
 
@@ -60,7 +62,7 @@ epw_pp.py""".split()
 BLOCKED_CMDS = {}
 for names, msg in [
     ("rm rmdir unlink mv shred truncate dd", MSG_DELETE),
-    ("sbatch scancel srun salloc mpirun mpiexec vasp_std vasp_ncl vasp_gam cp2k.psmp rcc-stop-before " + " ".join(QE_PROGRAMS),
+    ("sbatch scancel srun salloc mpirun mpiexec vasp_std vasp_ncl vasp_gam cp2k.psmp rcc-stop-before rcc-vasp " + " ".join(QE_PROGRAMS),
      MSG_COMPUTE),
     ("curl wget scp sftp rsync ssh", MSG_NETWORK),
     ("eval xargs bash sh zsh source . exec nohup setsid sudo python python3 perl ruby "
@@ -324,10 +326,10 @@ def check(event, root):
 def log(root, decision, tool, detail):
     try:
         os.makedirs(os.path.join(root, ".rcc"), exist_ok=True)
-        with open(os.path.join(root, ".rcc", "guard.log"), "a") as f:
+        with open(os.path.join(root, ".rcc", "guard.log"), "a", encoding="utf-8", errors="replace") as f:
             f.write("{}\t{}\t{}\t{}\n".format(time.strftime("%Y-%m-%dT%H:%M:%S"), decision, tool,
                                               detail.replace("\n", " ")[:300]))
-    except OSError:
+    except Exception:
         pass
 
 
@@ -344,9 +346,19 @@ def note_memory_read(event, root):
         if not path.startswith(mem) or not m:
             return
         os.makedirs(os.path.join(root, ".rcc"), exist_ok=True)
-        with open(os.path.join(root, ".rcc", "memory.tsv"), "a") as f:
+        with open(os.path.join(root, ".rcc", "memory.tsv"), "a", encoding="utf-8") as f:
             f.write("{}\topened\t{}\t{}\n".format(time.strftime("%Y-%m-%dT%H:%M:%S"), os.environ.get("RCC_ROLE", ""),
                                                   m.group(1)))
+    except Exception:
+        pass
+
+
+def say(msg):
+    """The reason to stderr in UTF-8 whatever the locale (print() under an old Python's LANG=C raises on a name like
+    Jiménez, and a crash exits 1, which Claude Code reads as allow)."""
+    try:
+        sys.stderr.buffer.write((msg + "\n").encode("utf-8", "replace"))
+        sys.stderr.flush()
     except Exception:
         pass
 
@@ -354,21 +366,20 @@ def note_memory_read(event, root):
 def main():
     root = os.environ.get("RCC_TASK_DIR")
     if not root:
-        print("Guard misconfigured: RCC_TASK_DIR is not set, so every action is blocked.",
-              file=sys.stderr)
+        say("Guard misconfigured: RCC_TASK_DIR is not set, so every action is blocked.")
         return 2
     root = os.path.realpath(root)
     try:
-        event = json.load(sys.stdin)
+        event = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
         problem = check(event, root)
     except Exception as exc:  # fail closed
-        print("Guard error, action blocked: {}".format(exc), file=sys.stderr)
+        say("Guard error, action blocked: {}".format(exc))
         return 2
     params = event.get("tool_input", {}) or {}
     detail = params.get("command") or params.get("file_path") or ""
     if problem:
         log(root, "BLOCK", event.get("tool_name", ""), "{} :: {}".format(problem, detail))
-        print(problem, file=sys.stderr)
+        say(problem)
         return 2
     log(root, "allow", event.get("tool_name", ""), detail)
     note_memory_read(event, root)
@@ -376,4 +387,9 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        code = main()
+    except Exception as exc:                  # anything unforeseen blocks: exit 1 would let the call through
+        say("Guard error, action blocked: {}".format(exc))
+        code = 2
+    sys.exit(code)

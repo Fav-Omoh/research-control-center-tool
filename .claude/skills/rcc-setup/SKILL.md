@@ -15,6 +15,15 @@ Read `README.md` before you start. `ARCHITECTURE.md` is the full map (open the s
 `BOUNDARIES.md` says what agents may do alone. The code is the truth: when this skill and the code disagree, follow
 the code and tell the person.
 
+Three checks come with this skill, in `.claude/skills/rcc-setup/scripts/`; run them from the repository's top folder.
+None changes their files or touches a cluster:
+
+- `check_mac.sh [--tests]`: is this Mac ready, and do the tool's tests pass here (step 2).
+- `check_setup.py [<id>...]`: site.env, each cluster's files, the agents' instructions as filled in, and what a
+  publish would refuse (steps 3, 5b and 6).
+- `try_job.py <id> --fake <program>`: runs a cluster's job.sh pattern on this Mac in a throwaway kit, judged by the
+  station's own check (step 5b).
+
 ## How to work with them
 
 - **Interview first, a few questions at a time.** People arrive with different goals and different comfort with
@@ -63,32 +72,28 @@ Then pick a path, and tell them which and why:
 - **C. Deeper support for their own code** (a check that reads its outputs, clean stops before the time limit, sizing
   from past runs). Do A first and run real tasks; then `references/adapting.md` maps the changes. It's careful work,
   done one piece at a time with tests, so set it up as a later project, not part of setup.
-- **D. No cluster yet, or just looking.** Steps 2, 3, 7 and 8 (see "Trying it without a cluster" in step 7). The
-  cluster steps can come later.
+- **D. No cluster yet, or just looking.** Steps 2, 3, 6, 7, the first look in 8, and 9 (see "Trying it without a
+  cluster" in step 7). The cluster steps (4, 5) can come later. Fock and Hartree work without one.
 
 ## 2. The Mac
 
-Check, and fix what's missing (ask before installing anything):
-
 ```bash
-uname -m            # arm64; app/build.sh targets Apple silicon (on Intel, change its -target arm64-... to x86_64-...)
-python3 --version   # 3.9 or newer; the hub needs no packages (PowerPoint export only: pip install python-pptx pillow)
-xcode-select -p     # the Command Line Tools (swiftc) build the app: xcode-select --install
-claude --version    # Claude Code, signed in with a subscription; every agent runs on it
+bash .claude/skills/rcc-setup/scripts/check_mac.sh --tests
 ```
 
-Run the tests once before changing anything, so a later failure is clearly from a change:
-
-```bash
-for t in hub/test_*.py hub/lab/test_guard.py cluster/hooks/test_guard.py cluster/station/test_*.py; do
-  python3 "$t" >/dev/null 2>&1 </dev/null && echo "ok   $t" || echo "FAIL $t"; done
-```
-
-All should say ok (the station tests take about half a minute). Run a failing one alone (`python3 <file>`) to see why.
+It checks the chip (the app targets Apple silicon), Python 3.9 or newer, the Command Line Tools (swiftc builds the
+app), Claude Code and its sign-in, the optional poppler (so Fock and Hartree can read PDFs), Jupyter and python-pptx,
+and whether an app, a hub on port 8765, a site.env or a git remote to push to is already here. Then it runs the tool's
+tests once, with each file's time (a few minutes in all), so a later failure is clearly from a change. Fix each
+MISSING line before going on (ask before installing anything) and tell them what each note means for them. A test
+that fails in the loop but passes alone is timing-sensitive, not a setup problem; one that fails both times prints
+its last lines.
 
 ## 3. Their name and clusters: `site.env`
 
-`cp site.example.env site.env`, then fill it in from step 1. The file explains each line; the ones that matter:
+If they cloned the public repo, first close the way out, so nothing of theirs can be pushed back to it (step 9
+says why): `git remote rename origin upstream`, then `git remote set-url --push upstream no-push`. Then
+`cp site.example.env site.env` and fill it in from step 1. The file explains each line; the ones that matter:
 
 - `RCC_OWNER`, `RCC_OWNER_PRONOUNS`, `RCC_OWNER_ABOUT`: the agents' instructions say `{{OWNER}}` and so on, filled in
   from here whenever a prompt is built (`hub/site_config.py render`).
@@ -109,7 +114,10 @@ All should say ok (the station tests take about half a minute). Run a failing on
 - `RCC_BUNDLE_ID` (optional): the app's identifier, such as `edu.<school>.<name>.rcc`. Keep it once chosen; the app's
   settings are stored under it.
 
-Check: `python3 hub/site_config.py clusters` lists the ids; `python3 hub/site_config.py get RCC_OWNER` prints the name.
+Check: `python3 .claude/skills/rcc-setup/scripts/check_setup.py`. It reads site.env as the shell scripts and the
+hub do, flags example values left in, and looks for each `RCC_PRIVATE` string and their name in the tool's own files:
+one found there would stop every publish, so pick a more distinctive string. Cluster files and lab notes it lists as
+missing come in steps 5 and 6.
 
 ## 4. SSH to each cluster
 
@@ -139,15 +147,17 @@ ssh <id> bash cluster-check.sh
 ```
 
 It reports outbound HTTPS (the researchers need `api.anthropic.com` from the login node), the tools (`claude`,
-`python3`, `sbatch`, `module`) and free home space. Its header has the `srun` line to run it once more inside a short
-job; that spends a few minutes of allocation, so ask first and fill in a debug partition and their account.
+`python3`, `rsync`, `sbatch`, `module`), the sandbox, free home space, and the facts step b needs: partitions with
+their limits, cores, memory and GPUs, their accounts, how long a job gets after its time limit, and the quota and
+module commands. Its header has the `srun` line to run it once more inside a short job; that spends a few minutes of
+allocation, so ask first and fill in a debug partition and their account.
 
 - `claude` missing on the cluster: install Claude Code in their home with its official installer (ask first), then
   they sign in there in Terminal (`ssh <id>`, `claude`, `/login`).
 - HTTPS blocked from the login node: stop and tell them. Researchers can't run there until their HPC staff allow
   it (some centers do through a proxy or a particular node).
-- The sandbox: researchers' Python scripts run jailed (`cluster/bin/rcc-py`), with bubblewrap by default. Check
-  `ssh <id> 'bwrap --ro-bind / / true && echo bwrap works'`. Where it fails (user namespaces are off), use the
+- The sandbox: researchers' Python scripts run jailed (`cluster/bin/rcc-py`), with bubblewrap by default; the
+  check's sandbox lines say whether it works. Where it doesn't (user namespaces are off), use the
   Singularity or Apptainer settings in `cluster.example.env` if the cluster has either; with neither, researchers
   can't run scripts there, so tell them.
 
@@ -163,11 +173,21 @@ job; that spends a few minutes of allocation, so ask first and fill in a debug p
 - `cluster.example.resources.json` to `<id>.resources.json`: partitions, cores and memory per node, time limits and
   how usage is charged. Jobs are sized from it.
 
-Read the facts off the cluster instead of guessing: `sinfo -s`, `scontrol show partition`,
-`sacctmgr -nP show assoc user=$USER format=account,partition,qos`, `module spider <program>` (names vary), and the
-quota command their center documents. When done, `grep -nE '<[A-Za-z][^<>]*>' cluster/config/clusters/<id>.*` should
-show only placeholders the researchers fill per job (`<task>`, `<name>`, `<program>`, `<args>`, `<pools>`, `<dir>`,
-`<datasets>`).
+Fill them from the cluster check's facts instead of guessing; module names vary, so `module spider <program>`
+for each. Then check them:
+
+```bash
+python3 .claude/skills/rcc-setup/scripts/check_setup.py <id>                   # placeholders left, the pattern's required lines, resources.json
+python3 .claude/skills/rcc-setup/scripts/try_job.py <id> --fake <program>      # the job.sh pattern, run here three ways
+```
+
+`try_job.py` runs the pattern in a throwaway kit with the real `rcc-stage` and `rcc-stop-before`, stand-ins for
+`srun`, `mpirun` and `module`, and a fake of each program you name: once finishing, once crashing, once with no time
+limit from Slurm. Each must clear `RUNNING` and bring the program's log back, and only the finished one may write
+`done`; the station's own check judges each. Give per-job placeholders a value with `--set '<args>=...'`. When the
+pattern decides success from the program's output (a line in its log, a file), write a small stand-in that produces
+it (`--fake <program>=<stand-in.sh>`; it sees `FAKE_MODE=ok` or `fail`). Then only the first real job on the cluster
+can confirm module names and flags, so make it a short one.
 
 **c. Pseudopotentials (DFT pack only).** VASP POTCARs come with their VASP license: point `RCC_POTCAR_LIB` at their
 copy on the cluster, never bring them to the Mac, and put any copy already on the Mac in `RCC_PRIVATE_DIRS`. For
@@ -186,17 +206,21 @@ The agents' roles are generic. Each `{{LAB_NOTE:<name>}}` spot in a role is fill
 the lab's own words (the folder's README lists them). Find the spots with `grep -rn 'LAB_NOTE' hub/lab`, then write
 each note from the interview: which cluster for what, budgets and limits, their programs and when to use which, how
 they validate a method. A short, factual note beats a long one: the agents read it on every run. Check with
-`python3 hub/site_config.py render hub/lab/ROLE.md`, which prints the lab master's role with everything filled in.
+`check_setup.py`, which fills in every role, reports any `{{...}}` left and which notes exist; read the lab master's
+role as it will see it with `python3 hub/site_config.py render hub/lab/ROLE.md`.
 
 ## 7. The app
 
 With their OK, `app/build.sh` builds *Research Command Center.app* into /Applications
-(`RCC_APP_DIR=~/Applications app/build.sh` puts it elsewhere), pointing at this folder. Opening it starts the hub and
-shows the office. Without the app: `python3 hub/server.py`, then open http://127.0.0.1:8765/ui/office.html.
+(`RCC_APP_DIR=~/Applications app/build.sh` puts it elsewhere), pointing at this folder. It replaces an app of the same
+name already there, so check `ls /Applications | grep -i "research command"` first and ask. Opening it starts the hub
+and shows the office. Without the app: `python3 hub/server.py`, then open http://127.0.0.1:8765/ui/office.html; if
+something already uses port 8765, `RCC_PORT=8766 python3 hub/server.py` and that port in the address.
 
 **Trying it without a cluster.** The office and the Mac-side agents start without any cluster deployed: list the
-cluster they plan to use in `site.env` and its floor appears, with nothing running there until step 5. A `site.env`
-with no clusters at all hasn't been tried; keep one listed.
+cluster they plan to use in `site.env` (or a placeholder id such as `collab`) and its floor appears, with nothing
+running there until step 5. With none listed, the office draws a placeholder floor. Tell Fock in his notes
+(`hub/lab/notes/fock-codes.md`) that there is no cluster yet, so he doesn't ask which one to use.
 
 Their own touches for the office (a portrait, a plant, a poster on a floor) go in `ui/local.js`, which the office
 loads when it exists and which is never published; ARCHITECTURE.md says how.
@@ -235,8 +259,10 @@ their override (ARCHITECTURE.md "Fences", `hub/systems.py`). So, with a cluster 
 From now on this folder holds their lab: results, threads, memory, standards, `site.env`. Lab files never go to
 GitHub:
 
-- If they cloned the public repo, `git remote rename origin upstream`. They can still `git pull upstream main` for
-  tool updates, and a stray `git push` has nowhere to go. Commit their lab locally as they work.
+- If they cloned the public repo, the push path was cut in step 3 (`git remote rename origin upstream`, then
+  `git remote set-url --push upstream no-push`): `git pull upstream main` still brings tool updates, and a `git push`
+  fails. A rename alone isn't enough: the branch follows the remote and would still push. Check with `git remote -v`.
+  Commit their lab locally as they work.
 - To share their own improvements to the tool, `hub/tool_backup.py` (read its docstring first) publishes only the
   tool to a separate repo, and refuses any file holding their name, their home path or an `RCC_PRIVATE` string.
 

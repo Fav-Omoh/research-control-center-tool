@@ -99,6 +99,7 @@ BLOCK = [
     bash("grep -rn ENCUT " + tmpl),
     bash("sbatch job.sh"),
     bash("rcc-stop-before 20 scf"),                  # job control: only job.sh runs it
+    bash("rcc-vasp mpirun vasp_std"),                # a launcher: only job.sh runs it
     bash("FOO=1 mpirun vasp_std"),
     bash("echo hi > " + tmpl + "/x"),
     bash("echo $(rm x)"),
@@ -209,5 +210,26 @@ print("{} memory read noted in .rcc/memory.tsv".format("ok  " if ok else "FAIL")
 code, _ = run(bash("ls"), env_task=None)
 failures += code != 2
 print("{} block without RCC_TASK_DIR".format("ok  " if code == 2 else "FAIL"))
+
+# A name with an accent (RCC_OWNER from local.env) under an old Python's ASCII locale: the guard must still block
+# (exit 2) and say why. A crash exits 1, which Claude Code reads as "allow" (found 2026-12-08 with Python 3.6, LANG=C).
+import shutil  # noqa: E402
+kit = os.path.join(sandbox, "kit-accent")
+os.makedirs(os.path.join(kit, "hooks"))
+os.makedirs(os.path.join(kit, "config"))
+shutil.copy(os.path.join(HERE, "guard.py"), os.path.join(kit, "hooks", "guard.py"))
+with open(os.path.join(kit, "config", "local.env"), "w", encoding="utf-8") as f:
+    f.write('RCC_OWNER="Ana Jim\u00e9nez"\n')
+ascii_env = dict(os.environ, RCC_TASK_DIR=task, LC_ALL="C", LANG="C", PYTHONCOERCECLOCALE="0", PYTHONUTF8="0")
+ascii_env.pop("PYTHONIOENCODING", None)
+for label, event, want in (("sbatch is blocked, naming the owner", bash("sbatch job.sh"), 2),
+                           ("a command with an accent doesn't crash", bash("echo caf\u00e9"), None)):
+    p = subprocess.Popen([sys.executable, os.path.join(kit, "hooks", "guard.py")], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=ascii_env)
+    _, err = p.communicate(json.dumps(event, ensure_ascii=False).encode("utf-8"))
+    ok = p.returncode in (0, 2) and (want is None or p.returncode == want) \
+        and (want != 2 or "Jim\u00e9nez" in err.decode("utf-8", "replace"))
+    failures += not ok
+    print("{} ASCII locale: {} (exit {})".format("ok  " if ok else "FAIL", label, p.returncode))
 print("\n{} failure(s), python {}".format(failures, sys.version.split()[0]))
 sys.exit(1 if failures else 0)
