@@ -176,6 +176,96 @@ os.remove(os.path.join(TASK, "relax", "STOPCAR"))
 os.remove(os.path.join(TASK, "relax", ".OSZICAR.rcc-part"))
 copies()
 
+# ---------- rcc-stage in --node-local: the node's own disk ----------
+
+NODE = os.path.join(ROOT, "node")                        # the job's node-local folder (RCC_NODE_SCRATCH)
+NROOT = os.path.join(NODE, "T900-stage-test")
+NL_ENV = dict(ENV, RCC_NODE_SCRATCH=NODE, SLURM_JOB_ID="4242", SLURM_JOB_NUM_NODES="1", RCC_STAGE_SYNC="1")
+NLRUN = os.path.join(SCRATCH, "T900-stage-test", "nl")
+write(os.path.join(TASK, "nl", "INCAR"), INCAR)
+write(os.path.join(TASK, "nl", "POSCAR"), "test\n1.0\n")
+write(os.path.join(NLRUN, "WAVECAR"), "old-wave")            # an earlier run's, same geometry: kept
+write(os.path.join(NLRUN, "CONTCAR"), "test\n1.0\n")
+write(os.path.join(NLRUN, ".OUTCAR.rcc-sync"), "half")         # a sync a kill cut short
+
+r = sh([STAGE, "in", "--node-local", "nl"], TASK, ENV)
+expect("node-local: not a Slurm job, so scratch", r.stdout.strip() == os.path.join(SCRATCH, "T900-stage-test")
+       and "running in scratch" in r.stderr, r.stdout + r.stderr)
+r = sh([STAGE, "in", "--node-local", "nl"], TASK, NL_ENV)
+expect("node-local: no node disk there, so scratch", r.stdout.strip() == os.path.join(SCRATCH, "T900-stage-test")
+       and "no node-local disk" in r.stderr, r.stdout + r.stderr)
+os.makedirs(NODE)
+r = sh([STAGE, "in", "--node-local", "nl"], TASK, dict(NL_ENV, SLURM_JOB_NUM_NODES="2"))
+expect("node-local: two nodes, so scratch", r.stdout.strip() == os.path.join(SCRATCH, "T900-stage-test")
+       and "2 nodes" in r.stderr and not os.path.exists(NROOT), r.stdout + r.stderr)
+write(os.path.join(TASK, "qe", "scf.in"), "&control\n prefix = 'x'\n/\n")
+r = sh([STAGE, "in", "--node-local", "nl", "qe"], TASK, NL_ENV)
+expect("node-local: a QE folder, so scratch", r.stdout.strip() == os.path.join(SCRATCH, "T900-stage-test")
+       and "QE inputs" in r.stderr and not os.path.exists(NROOT), r.stdout + r.stderr)
+
+# A job: stage in on the node's disk, "VASP" writes there, the watcher copies small files to scratch, out copies back.
+JOB = write(os.path.join(ROOT, "nl-job.sh"), """#!/bin/bash
+RUN=$({stage} in --node-local nl) || exit 1
+echo "$RUN" > {root}/nl-run.txt
+cd "$RUN/nl"
+printf 'a\\n' > OSZICAR; printf ' General timing\\n' > OUTCAR; printf 'test\\n1.1\\n' > CONTCAR
+printf 'new-wave-2' > WAVECAR; printf 'LSTOP = .TRUE.\\n' > STOPCAR
+sleep 3
+ls -A {nlrun} > {root}/nl-mid.txt; cat {nlrun}/WAVECAR > {root}/nl-midwave.txt
+cat {node}/T900-stage-test/.rcc-sync.pids > {root}/nl-pids.txt
+{stage} out nl
+""".format(stage=STAGE, root=ROOT, nlrun=NLRUN, node=NODE))
+os.chmod(JOB, 0o755)
+r = sh([JOB], TASK, NL_ENV, log=os.path.join(ROOT, "nl-job.err"))
+err = open(os.path.join(ROOT, "nl-job.err")).read()
+expect("node-local: in prints the node's copy", open(os.path.join(ROOT, "nl-run.txt")).read().strip() == NROOT, err)
+node_files = os.listdir(os.path.join(NROOT, "nl"))
+expect("node-local: in copies scratch's files there (inputs, kept restart data), not partial copies",
+       {"INCAR", "POSCAR", "WAVECAR"} <= set(node_files) and ".OUTCAR.rcc-sync" not in node_files, node_files)
+mid = open(os.path.join(ROOT, "nl-mid.txt")).read().split()
+expect("node-local: while running, the watcher copies small files to scratch, not restart data or STOPCAR",
+       {"OSZICAR", "OUTCAR", "CONTCAR"} <= set(mid) and "STOPCAR" not in mid
+       and open(os.path.join(ROOT, "nl-midwave.txt")).read() == "old-wave", mid)
+expect("node-local: the watcher clears a partial sync it finds", ".OUTCAR.rcc-sync" not in mid, mid)
+expect("node-local: out copies results back to the task", r.returncode == 0
+       and open(os.path.join(TASK, "nl", "OUTCAR")).read() == " General timing\n"
+       and open(os.path.join(TASK, "nl", "CONTCAR")).read() == "test\n1.1\n"
+       and not {"WAVECAR", "STOPCAR"} & set(os.listdir(os.path.join(TASK, "nl"))), err)
+expect("node-local: out puts this run's restart data in scratch, never the node's STOPCAR",
+       open(os.path.join(NLRUN, "WAVECAR")).read() == "new-wave-2" and not os.path.exists(os.path.join(NLRUN, "STOPCAR")),
+       os.listdir(NLRUN))
+pids = open(os.path.join(ROOT, "nl-pids.txt")).read().split()
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except OSError:
+        return False
+
+
+expect("node-local: out stops the watcher", pids and not any(alive(p) for p in pids)
+       and not os.path.exists(os.path.join(NROOT, ".rcc-sync.pids")), pids)
+
+# The job script ends without out (a kill): the watcher ends with it.
+shutil.rmtree(NROOT)
+JOB2 = write(os.path.join(ROOT, "nl-job2.sh"), "#!/bin/bash\nRUN=$({} in --node-local nl) || exit 1\n"
+             "cat {}/.rcc-sync.pids > {}/nl-pids2.txt\n".format(STAGE, NROOT, ROOT))
+os.chmod(JOB2, 0o755)
+sh([JOB2], TASK, NL_ENV, log=os.path.join(ROOT, "nl-job2.err"))
+pids = open(os.path.join(ROOT, "nl-pids2.txt")).read().split()
+settle_until = time.time() + 5
+while time.time() < settle_until and any(alive(p) for p in pids):
+    time.sleep(0.2)
+expect("node-local: the watcher ends with the job script", pids and not any(alive(p) for p in pids), pids)
+r = sh([STAGE, "out", "nl"], TASK, ENV)
+expect("node-local: out outside the job (the station's repair) copies from scratch", r.returncode == 0, r.stderr)
+shutil.rmtree(NODE)
+shutil.rmtree(os.path.join(TASK, "nl"))
+shutil.rmtree(os.path.join(TASK, "qe"))
+copies()
+
 # ---------- rcc-stop-before: timing ----------
 
 def plan(minutes, env):

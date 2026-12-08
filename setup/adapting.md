@@ -54,7 +54,7 @@ viewer) can stay; nothing calls them unless a task does.
 6. **Sizing**, if their jobs vary enough to need it.
 7. **One small real task end to end**, watching each status on its desk card, before anything large.
 
-After each step, run the tests (the loop in step 2 of the skill) and commit in their local repository, so any step
+After each step, run the tests (`bash setup/scripts/check_mac.sh --tests`, step 2 of `setup/GUIDE.md`) and commit in their local repository, so any step
 can be undone alone.
 
 ## Constraints to respect

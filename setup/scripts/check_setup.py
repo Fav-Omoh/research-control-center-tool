@@ -2,7 +2,7 @@
 """Check a lab's settings before anything goes to a cluster: site.env, each cluster's files, the agents' instructions
 as they'll be filled in, and what a later publish would refuse. Read-only; one line per check.
 
-    python3 .claude/skills/rcc-setup/scripts/check_setup.py [<cluster id>...]
+    python3 setup/scripts/check_setup.py [<cluster id>...]
 
 Lines: "ok"; "FAIL" (fix it before going on); "note" (works, but read it). Exit 1 on any FAIL.
 Run it after steps 3, 5b and 6 of the setup, and after editing site.env or a cluster's files.

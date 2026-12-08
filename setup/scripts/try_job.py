@@ -3,7 +3,7 @@
 cluster/config/clusters/<id>.md runs in a throwaway copy of the kit (the real rcc-stage and rcc-stop-before), with
 stand-ins for srun, mpirun and module, and a fake of each program you name. Then the station's own check judges it.
 
-    python3 .claude/skills/rcc-setup/scripts/try_job.py <cluster id> --fake <program> [--fake <program>=<script>]
+    python3 setup/scripts/try_job.py <cluster id> --fake <program> [--fake <program>=<script>]
             [--set '<placeholder>=value'] [--code script|vasp|qe] [--keep]
 
 --fake gmx_mpi     a stand-in gmx_mpi: writes gmx_mpi.log where it runs, then finishes (or, in the crash run, fails)

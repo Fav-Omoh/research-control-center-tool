@@ -16,8 +16,10 @@ file in the lab's folders doesn't.
 assets/ isn't in git (third-party, large): the kits the office loads (ui/office.js KIT and SOUND), their
 licenses, the music credits and MUSIC_SAMPLES are copied from disk. All CC0 or public domain.
 
-The setup skill (setup/rcc-setup/) is published as .claude/skills/rcc-setup/, where Claude Code finds it in a fresh
-clone. Here it stays out of .claude/, so the lab's own agents (all run from this folder) don't see it.
+The setup guide (setup/GUIDE.md, with its scripts) is for any AI coding agent or a person; AGENTS.md points agents to
+it. Its Claude Code skill, a short pointer (setup/rcc-setup/), is published as .claude/skills/rcc-setup/, where Claude
+Code finds it in a fresh clone. Here it stays out of .claude/, so the lab's own agents (all run from this folder)
+don't see it.
 
 Nothing leaves that holds a key or token, one of site.env's RCC_PRIVATE strings, the owner's name (RCC_OWNER)
 or this Mac's home folder: the run stops and names the files instead.
@@ -43,7 +45,7 @@ DEST = os.environ.get("RCC_TOOL_REPO") or os.path.expanduser("~/research-control
 
 TOOL_DIRS = ("app/", "ui/", "cluster/", "setup/", "hpc-dft/", "opus/", ".claude/skills/rcc-setup/")
 SKILL = ("setup/rcc-setup", ".claude/skills/rcc-setup")         # where the setup skill lives here, and where it's published
-TOOL_FILES = {".gitignore", "LICENSE", "README.md", "ARCHITECTURE.md", "BOUNDARIES.md", "site.example.env",
+TOOL_FILES = {".gitignore", "LICENSE", "README.md", "ARCHITECTURE.md", "BOUNDARIES.md", "AGENTS.md", "site.example.env",
               "hub/lab/builder/ROLE.md", "hub/lab/builder/settings.json", "hub/lab/builder/CHAT.md",
               "hub/lab/builder/chat-settings.json",
               "hub/lab/ROLE.md", "hub/lab/settings.json", "hub/lab/guard.py", "hub/lab/test_guard.py",

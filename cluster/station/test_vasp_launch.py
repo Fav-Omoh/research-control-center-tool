@@ -26,6 +26,7 @@ n=$(wc -l < launches.log | tr -d ' ')
 case "$(sed -n "${n}p" plan)" in
   ok)    printf ' vasp.6.1.1\n General timing and accounting informations for this job:\n' > OUTCAR; exit 0 ;;
   dead)  : > OUTCAR; echo "Error reading item NCSHMEM from file INCAR." >&2; exit 1 ;;
+  none)  echo "Error reading item NCORE from file INCAR." >&2; exit 0 ;;
   hang)  exec vasp_std 30 ;;
   crash) printf ' vasp.6.1.1\n' > OUTCAR; echo "   1 F= -.1E+03 E0= -.1E+03" > OSZICAR; echo frame > XDATCAR
          sed 's/^0.5 0.5 0.5$/0.5 0.5 0.52/' POSCAR > CONTCAR; printf '\n0 0 0\n0 0 0\n' >> CONTCAR
@@ -47,9 +48,14 @@ def expect(label, cond, detail=""):
         failures.append(label)
 
 
-def run(name, plan, args=("srun", "vasp_std"), opts=(), stopcar=False):
+def run(name, plan, args=("srun", "vasp_std"), opts=(), stopcar=False, outcar=None):
     d = os.path.join(ROOT, "task", name)
     os.makedirs(d)
+    if outcar is not None:                                  # an earlier run's OUTCAR (a continuation)
+        with open(os.path.join(d, "OUTCAR"), "w") as f:
+            f.write(outcar)
+        old = time.time() - 7200
+        os.utime(os.path.join(d, "OUTCAR"), (old, old))
     with open(os.path.join(d, "POSCAR"), "w") as f:
         f.write(POSCAR)
     old = time.time() - 3600
@@ -87,6 +93,19 @@ try:
     expect("two dead starts, then a finish: exit 0 after 3 launches", rc == 0 and len(log) == 3, (rc, log, err))
     expect("dead starts are named in the log", err.count("left no OUTCAR") == 2 and "launch 3 finished" in err, err)
     expect("dead starts leave no .part files", not [f for f in os.listdir(d) if ".part" in f], os.listdir(d))
+
+    OLD = " vasp.6.1.1\n General timing and accounting informations for this job:\n"
+    d, rc, log, err, _ = run("stale", ["none", "ok"], outcar=OLD)
+    expect("an earlier run's finished OUTCAR doesn't pass for a dead start's: relaunched", rc == 0 and len(log) == 2
+           and "left no OUTCAR (the one here is an earlier run's)" in err, (rc, log, err))
+    d, rc, log, err, _ = run("stale-last", ["none"], opts=("--launches", "1"), outcar=OLD)
+    expect("a dead last launch beside an earlier finished OUTCAR: exit 1", rc == 1 and read(d, "OUTCAR") == OLD, (rc, err))
+    d, rc, log, err, _ = run("stale-crash", ["none", "ok"], outcar=" vasp.6.1.1\n")
+    expect("an earlier run's unfinished OUTCAR isn't taken for a crash: no .part files, POSCAR kept", rc == 0
+           and not [f for f in os.listdir(d) if ".part" in f] and read(d, "POSCAR") == POSCAR, (rc, os.listdir(d), err))
+    d, rc, log, err, took = run("stale-hang", ["hang", "ok"], opts=("--watch", "2"), outcar=OLD)
+    expect("the watchdog ends a hung launch beside an earlier run's OUTCAR", rc == 0 and len(log) == 2 and took < 15,
+           (rc, log, took, err))
 
     decoy = subprocess.Popen([os.path.join(SHIM, "vasp_std"), "30"])       # another job's VASP on a shared node
     try:

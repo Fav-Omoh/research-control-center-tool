@@ -3,6 +3,7 @@
 # Called from job.sh (never by researchers):
 #   RUN=$(rcc-stage in scf bands)   copy task/<dir> inputs to $RCC_SCRATCH_RUNS/<task>/<dir>, print that root
 #   rcc-stage out scf bands         copy small outputs back to task/<dir>
+#   RUN=$(rcc-stage in --node-local scf bands)   the same on the node's own disk, for one-node VASP jobs (below)
 # "out" copies every top-level file under 500 MB (so CONTCAR, XDATCAR, OUTCAR, *.out always come back) except restart data (WAVECAR,
 # CHGCAR, CHG, vaspout.h5, WAVEDER, QE wavefunctions and mixing files, wannier90 UNK/mmn/amn, EPW matrices), POTCAR and stop
 # requests (STOPCAR, <prefix>.EXIT); folders such as QE's outdir/<prefix>.save and _ph0/ stay in scratch.
@@ -22,6 +23,16 @@
 # Quantum ESPRESSO: restart data lives in <outdir>/<prefix>.save (and <prefix>.wfc*, _ph*/ for ph.x). "in" moves it aside
 # the same way when no pw.x input in the folder describes the structure it holds (data-file-schema.xml), unless an input
 # continues on purpose (restart_mode = 'restart') or --keep-restart is given (station/qe_io.py stale).
+# The node's own disk (2026-12-08): on one cluster, 128 VASP ranks reading INCAR from Lustre scratch failed 4 of 4
+# launches while the same launches from the node's SSD ran 4 of 4. For a one-node VASP job:
+#   RUN=$(rcc-stage in --node-local scf bands)   stage in as above, then copy each scratch folder's files to
+#                                                 $RCC_NODE_SCRATCH/<task>/<dir> (config/local.env) and print that root
+# While the job runs, a watcher copies what changed there to the scratch folder every RCC_STAGE_SYNC s (300; small
+# files, no restart data), so the station and the next job see the run as if it ran in scratch, and a hard kill loses at
+# most that much. "out" in the same job copies from the node's disk: small outputs to the task folder first, then every
+# file (restart data last, any size) to the scratch folder, since the node's disk is wiped when the job ends. "in
+# --node-local" stages in scratch, with a note, when RCC_NODE_SCRATCH isn't set or isn't there, the job has more than one
+# node, a folder has QE inputs, or a copy fails.
 set -euo pipefail
 umask 077                                          # scratch copies include POTCARs
 RCC_HOME="$(cd "$(dirname "$0")/.." && pwd -P)"
@@ -35,11 +46,15 @@ while [ ! -f "$task/.rcc/task.json" ]; do
   task="$(dirname "$task")"
 done
 run="$RCC_SCRATCH_RUNS/$(basename "$task")"
-mode="${1:?usage: rcc-stage in|out [--keep-restart] [--since <epoch>] [--list] <dir>...}"; shift
-keep=false; since=0; list=false
+nroot=""                                           # this job's copy of the task on the node's disk (--node-local)
+[ -n "${RCC_NODE_SCRATCH:-}" ] && [ -n "${SLURM_JOB_ID:-}" ] && nroot="$RCC_NODE_SCRATCH/$(basename "$task")"
+mode="${1:?usage: rcc-stage in|out [--keep-restart] [--node-local] [--since <epoch>] [--list] <dir>...}"; shift
+keep=false; since=0; list=false; node=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep-restart) keep=true; shift ;;
+    --node-local) node=true; shift ;;              # "out" finds the node's copy by itself
+
     --since) since="${2:?--since needs seconds since 1970}"; shift 2 ;;
     --list) list=true; shift ;;
     *) break ;;
@@ -63,10 +78,16 @@ if stat -c %s / >/dev/null 2>&1; then              # "<bytes> <mtime>" (GNU stat
 else
   size_time() { stat -f '%z %m' "$1"; }
 fi
-skipped() {   # never copied back: restart data, POTCARs, stop requests, markers that belong in the task folder
+restart() {   # restart data: large, and stays in scratch
   case "$1" in
-    WAVECAR|CHGCAR|CHG|vaspout.h5|WAVEDER|WFULL*|POTCAR*|*.wfc*|*.mix*|*.hub*|UNK*|*.mmn|*.amn|*.epmatwp*|*.epb*|*.dvscf*) return 0 ;;
-    STOPCAR|*.EXIT|RUNNING|.*.rcc-part) return 0 ;;
+    WAVECAR|CHGCAR|CHG|vaspout.h5|WAVEDER|WFULL*|*.wfc*|*.mix*|*.hub*|UNK*|*.mmn|*.amn|*.epmatwp*|*.epb*|*.dvscf*) return 0 ;;
+  esac
+  return 1
+}
+skipped() {   # never copied back: restart data, POTCARs, stop requests, markers that belong in the task folder, partial copies
+  restart "$1" && return 0
+  case "$1" in
+    POTCAR*|STOPCAR|*.EXIT|RUNNING|.*.rcc-part|.*.rcc-sync|.rcc-sync.pids) return 0 ;;
   esac
   return 1
 }
@@ -105,7 +126,59 @@ stage_out() { # <scratch folder> <task folder> <label>
   return 0
 }
 
-status=0
+# ---------- the node's own disk (--node-local) ----------
+sync_dir() {  # <node folder> <scratch folder> <small|all> <temp suffix> <label>: copy what changed to scratch, smallest first
+  local src="$1" dst="$2" what="$3" tmp="$4" label="$5" n f st dt bad=""
+  rm -f "$dst"/.*.rcc-sync "$dst"/.*."$tmp" 2>/dev/null || true   # copies a kill cut short
+  while IFS= read -r n; do
+    f="$src/$n"
+    [ -f "$f" ] || continue
+    case "$n" in POTCAR*|STOPCAR|*.EXIT|RUNNING|.*.rcc-part|.*.rcc-sync|.rcc-sync.pids) continue ;; esac
+    if restart "$n"; then [ "$what" = all ] || continue; fi
+    st=$(size_time "$f") || continue
+    [ "$what" = all ] || [ "${st% *}" -le 523239424 ] || continue
+    dt=$(size_time "$dst/$n" 2>/dev/null) || dt=""
+    [ "$st" = "$dt" ] && continue
+    if restart "$n"; then rm -f "$dst/$n" || true; fi   # never an earlier run's restart data beside this run's CONTCAR
+    if cp -p "$f" "$dst/.$n.$tmp" && mv -f "$dst/.$n.$tmp" "$dst/$n"; then :; else
+      rm -f "$dst/.$n.$tmp" 2>/dev/null || true; bad="$bad $n"
+    fi
+  done < <(ls -1ArS "$src" 2>/dev/null)
+  [ -z "$bad" ] || { echo "rcc-stage: ${label:-.}: copy from the node's disk to scratch failed for$bad" >&2; return 1; }
+  return 0
+}
+sync_loop() {  # <job script pid> <dir>...: in the background, every $every s, until the job script ends
+  set +e
+  local parent="$1" d w=""; shift
+  trap '[ -n "$w" ] && kill "$w" 2>/dev/null; exit 0' TERM INT HUP
+  while kill -0 "$parent" 2>/dev/null && [ -d "$nroot" ]; do
+    sleep "$every" & w=$!; wait "$w"; w=""
+    for d in "$@"; do [ -d "$nroot/$d" ] && sync_dir "$nroot/$d" "$run/$d" small rcc-sync "$d"; done
+  done
+}
+stop_syncers() {  # before "out" copies: a copy in progress finishes first (bash runs the TERM trap after it)
+  local p i alive
+  [ -f "$nroot/.rcc-sync.pids" ] || return 0
+  while read -r p; do kill "$p" 2>/dev/null || true; done < "$nroot/.rcc-sync.pids"
+  for i in $(seq 1 10); do
+    alive=false
+    while read -r p; do kill -0 "$p" 2>/dev/null && alive=true; done < "$nroot/.rcc-sync.pids"
+    $alive || break
+    sleep 1
+  done
+  rm -f "$nroot/.rcc-sync.pids"
+}
+copy_files() {  # <from> <to>: every top-level file as it is; 1 if one fails
+  local f
+  for f in "$1"/* "$1"/.[!.]*; do
+    [ -f "$f" ] || continue
+    case "${f##*/}" in .*.rcc-part|.*.rcc-sync) continue ;; esac
+    cp -p "$f" "$2/" || return 1
+  done
+  return 0
+}
+
+status=0; staged=(); stopped=false
 for d in "$@"; do
   case "$d" in /*|*..*) echo "rcc-stage: $d must be a subfolder of the task" >&2; exit 1 ;; esac
   d="$pre$d"; d="${d%/.}"
@@ -143,14 +216,56 @@ for d in "$@"; do
       fi
       find "$task/$d" -maxdepth 1 -type f ! -name 'slurm-*.out' ! -name RUNNING ! -name done \
         ! -name STOPCAR ! -name '*.EXIT' ! -name rcc-stop.txt ! -name '.*.rcc-part' \
-        -exec cp -p {} "$run/$d/" \; ;;
+        -exec cp -p {} "$run/$d/" \;
+      staged+=("$d") ;;
     out)
       [ -d "$run/$d" ] || continue
       [ -d "$task/$d" ] || { echo "rcc-stage: out $d: no such folder in the task" >&2; status=1; continue; }
       label="$d/"; [ "$d" = . ] && label=""
-      stage_out "$run/$d" "$task/$d" "$label" || status=1 ;;
+      if [ -n "$nroot" ] && [ -d "$nroot/$d" ]; then     # this job ran it on the node's disk
+        stage_out "$nroot/$d" "$task/$d" "$label" || status=1   # results first: at the time limit there are ~30 s
+        $stopped || { stop_syncers; stopped=true; }
+        sync_dir "$nroot/$d" "$run/$d" all rcc-part "$d" || status=1
+      else
+        stage_out "$run/$d" "$task/$d" "$label" || status=1
+      fi ;;
     *) echo "rcc-stage: unknown mode $mode" >&2; exit 1 ;;
   esac
 done
-[ "$mode" = in ] && echo "$run${pre:+/${pre%/}}"
+[ "$mode" = in ] || exit $status
+
+if $node; then
+  why=""
+  if [ -z "$nroot" ]; then
+    why="RCC_NODE_SCRATCH isn't set in config/local.env, or this isn't a Slurm job"
+  elif [ ! -d "$RCC_NODE_SCRATCH" ] || [ ! -w "$RCC_NODE_SCRATCH" ]; then
+    why="no node-local disk at $RCC_NODE_SCRATCH"
+  elif [ "${SLURM_JOB_NUM_NODES:-1}" != 1 ]; then
+    why="the job has $SLURM_JOB_NUM_NODES nodes, and each node's disk is its own"
+  else
+    for d in "${staged[@]}"; do
+      ls "$task/$d"/*.in >/dev/null 2>&1 && { why="$d has QE inputs (this is for VASP)"; break; }
+    done
+  fi
+  if [ -z "$why" ]; then
+    for d in "${staged[@]}"; do
+      mkdir -p "$nroot/$d" && copy_files "$run/$d" "$nroot/$d" || { why="copying $d to $nroot failed"; break; }
+    done
+    if [ -n "$why" ]; then
+      for d in "${staged[@]}"; do t="${nroot:?}/$d"; rm -rf "${t%/.}" || true; done
+    fi
+  fi
+  if [ -n "$why" ]; then
+    echo "rcc-stage: --node-local: $why; running in scratch ($run)" >&2
+  else
+    every="${RCC_STAGE_SYNC:-300}"
+    case "$every" in ''|*[!0-9]*|0) every=300 ;; esac
+    sync_loop "$PPID" "${staged[@]}" </dev/null >&2 &
+    echo $! >> "$nroot/.rcc-sync.pids"
+    echo "rcc-stage: running on the node's disk ($nroot); changes go to $run every $every s" >&2
+    echo "$nroot${pre:+/${pre%/}}"
+    exit 0
+  fi
+fi
+echo "$run${pre:+/${pre%/}}"
 exit $status

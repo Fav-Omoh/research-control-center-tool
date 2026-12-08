@@ -42,7 +42,7 @@ reading lists, decisions) and your accounts, paths and name stay on your Mac.
 | `ui/` | The office (three.js) and its windows: desk cards, Fock, Hartree, the builder, library, slides, projects |
 | `cluster/` | The kit deployed to each cluster: the station (Python 3.6, standard library only, checks every 3 min), tools (`rcc-run`, `rcc-stage`, `rcc-usage`, ...), the researchers' guard and instructions, the DFT pack, and a cluster config template |
 | `assets/` | The office's 3D models (Kenney kits) and sounds, and two music tracks: all CC0 or public domain |
-| `.claude/skills/rcc-setup/` | The setup skill: Claude Code walks you through setting the tool up for your research |
+| `setup/` | Setting it up: `GUIDE.md`, which any AI coding agent (or you) can follow, its checks in `scripts/`, `cluster-check.sh` for each cluster, and `adapting.md` for deeper support of your own code. `AGENTS.md` and a Claude Code skill (`/rcc-setup`) point agents to the guide |
 | `ARCHITECTURE.md` | How it all fits together: components, a task's life, where state lives, fences |
 | `BOUNDARIES.md` | What agents may do on their own, what they must ask about, and what they never do |
 
@@ -63,7 +63,7 @@ a pseudopotential set). Until a system's validation task is done, other tasks on
 code, the validation might be a resolution or sample-size test, or a benchmark against a known answer.
 
 For deeper support of your own code (a check that reads its outputs, clean stops, sizing from past runs),
-`.claude/skills/rcc-setup/references/adapting.md` maps the pieces to change and the order to change them in.
+`setup/adapting.md` maps the pieces to change and the order to change them in.
 
 ## What it needs
 
@@ -83,29 +83,34 @@ For deeper support of your own code (a check that reads its outputs, clean stops
 - Your programs on the cluster, as modules or in your own folders. For the DFT pack: VASP (your own license and
   POTCARs) and/or Quantum ESPRESSO.
 
-## Setting it up with Claude Code
+## Setting it up with an AI coding agent
 
-The repository comes with a setup skill. Claude Code asks about your research, your programs and your clusters, fills
-in the settings with you, and goes through the steps below one at a time, checking each. It asks before anything that
-spends compute, writes to a cluster or installs software. Logins and passwords stay with you; it never asks for them.
+`setup/GUIDE.md` walks an AI coding agent through setting the tool up with you: Claude Code, Codex, Gemini CLI,
+Cursor, or any other that can read files and run commands. The agent asks about your research, your programs and your
+clusters, fills in the settings with you, and goes through the steps one at a time, checking each with the scripts in
+`setup/scripts/`. The guide tells it to ask before anything that spends compute, writes to a cluster or installs
+software, and to leave logins and passwords with you.
 
 ```
 git clone <this repository's URL> research-control-center
 cd research-control-center
-claude
 ```
 
-Then type `/rcc-setup`, or start with your own situation, for example:
+Start your agent in that folder and tell it your situation, for example:
 
-> Help me set up the Research Control Center for my research. I run molecular dynamics of membrane proteins with
-> GROMACS on my university's Slurm cluster, which I log in to with ssh and a two-factor prompt. Ask me what you need
-> to know.
+> Read setup/GUIDE.md and help me set up the Research Control Center for my research. I run molecular dynamics of
+> membrane proteins with GROMACS on my university's Slurm cluster, which I log in to with ssh and a two-factor
+> prompt. Ask me what you need to know.
 
-It also helps later: adding a cluster, or giving your own code deeper support.
+Agents that read `AGENTS.md` find the guide on their own, and in Claude Code `/rcc-setup` starts it. It also helps
+later: adding a cluster, or giving your own code deeper support. Whichever agent sets it up, the lab's own agents run
+on Claude Code (see "What it needs").
 
 ## Setting it up by hand
 
-1. **Clone** this repository anywhere on your Mac.
+`setup/GUIDE.md` works as a checklist for you as well. In short:
+
+1. **Clone** this repository anywhere on your Mac, and check the Mac: `bash setup/scripts/check_mac.sh --tests`.
 2. **Your name and clusters:** copy `site.example.env` to `site.env` and fill it in.
    - `RCC_OWNER` is the name the agents call you and the office shows (with `RCC_OWNER_PRONOUNS` and a one-line
      `RCC_OWNER_ABOUT` they read about your work).
@@ -113,11 +118,15 @@ It also helps later: adding a cluster, or giving your own code deeper support.
      the cluster), and may set a label, a place, a floor style (`brick` or `stucco`) and a time zone. One cluster is
      fine, and so are three; the office draws a floor for each.
    - `RCC_PRIVATE` lists strings (usernames, group and allocation names) that must never be published.
-3. **Each cluster's settings:** in `cluster/config/clusters/`, copy the three `cluster.example.*` files to `<id>.env`
+
+   Check it: `python3 setup/scripts/check_setup.py`.
+3. **Check a cluster** is ready: run `setup/cluster-check.sh` there (login node, then in a short interactive job).
+   It also prints the facts step 4 needs: partitions and limits, your accounts, quota and module commands.
+4. **Each cluster's settings:** in `cluster/config/clusters/`, copy the three `cluster.example.*` files to `<id>.env`
    (paths, Python, the sandbox), `<id>.md` (what the researchers need to know: account, partitions, modules, how to
    launch your programs, the job script pattern) and `<id>.resources.json` (partitions and billing, for job sizing),
-   and fill in the `<placeholders>`.
-4. **Check a cluster** is ready: run `setup/cluster-check.sh` there (login node, then in a short interactive job).
+   and fill in the `<placeholders>`. Check them with `python3 setup/scripts/check_setup.py <id>`, and try the job
+   script pattern on your Mac first: `python3 setup/scripts/try_job.py <id> --fake <your program>`.
 5. **Deploy the kit:** `ssh <cluster>` once in Terminal (log in), then `hub/deploy.sh <cluster>`. It copies the kit,
    fills your name into the researchers' instructions, runs the kit's self-tests there (read their lines) and
    restarts a running station. The first time, start it: `hub/rcc <cluster> start`.

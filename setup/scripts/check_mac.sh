@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Is this Mac ready for the Research Control Center? Read-only: one line per check, then, with --tests, the tool's
 # tests once with each file's time (a failing file is run again alone, and its last lines shown).
-#   bash .claude/skills/rcc-setup/scripts/check_mac.sh [--tests]
+#   bash setup/scripts/check_mac.sh [--tests]
 # Lines: "ok", "MISSING" (setup can't go on without it), "note" (works, but read it). Exit 1 if anything is MISSING
 # or a test fails.
 set -u
