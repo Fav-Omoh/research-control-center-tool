@@ -1,0 +1,59 @@
+# Local history for the command center: code, roles, standards and the lab's text records.
+# Not tracked: generated files, logs, binaries, third-party assets and the owner's private board.
+
+# Python, macOS, editors
+__pycache__/
+*.pyc
+.DS_Store
+
+# Built or generated (rebuilt by app/build.sh, the hub, notebooks.py or make_shots.py)
+app/build/
+hub/tools/webshot
+hub/tools/webpdf
+ui/state.json
+ui/screenshots/
+notebooks/
+docs/guide/shots/
+docs/guide/*.pdf
+**/.system-prompt.md
+
+# Third-party assets (Kenney kits, music, sounds; sources in assets/music/CREDITS.md)
+assets/
+
+# Logs, transient state and locks
+*.lock
+*.part
+*.log
+logs/
+hub/lab/last-*.txt
+hub/lab/fock/last-turn.txt
+hub/lab/fock/activity.json
+hub/lab/notifications.json
+hub/lab/activity.json
+hub/lab/state/
+hub/lab/memory/runs/
+hub/lab/memory/cluster/
+hub/lab/auto-review.json
+hub/lab/requests.json
+hub/literature/last-run.txt
+hub/literature/.*
+
+# The owner's board is private (no agent reads it; git would let one through)
+hub/lab/board.json
+
+# Papers and binary outputs (PDFs stay local; results keep their text, structures, tables and figures)
+hub/library/papers/
+*.pdf
+*.png
+*.jpg
+*.npz
+*.h5
+!results/**/*.png
+
+# Talk source material (course slides, notes: third-party, kept local only)
+Talk/sources/
+hub/lab/quiet-until
+hub/builds/
+hub/lab/builds.json
+hub/lab/uploads/
+hub/lab/usage.json*

@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Start one researcher run on this cluster, detached from the terminal.
+#   rcc-run <task-dir> <role> [model] [effort] [brief-file]
+# brief-file is relative to the task dir (default BRIEF.md). The researcher writes
+# REPORT-<role>.md. Its prompt: protocol, researcher.md, the role, the task's code notes (code-<code>.md),
+# writing.md, cluster notes, standards, the system page and the lab's memory for researchers. Run artifacts go to <task-dir>/.rcc/:
+#   run.jsonl (event stream), run.err, pid, system-prompt.md, guard.log, history/
+set -euo pipefail
+
+RCC_HOME="$(cd "$(dirname "$0")/.." && pwd -P)"
+TASK_DIR="$(cd "$1" && pwd -P)"
+ROLE="$2"
+MODEL="${3:-sonnet}"
+EFFORT="${4:-medium}"
+BRIEF="${5:-BRIEF.md}"
+REPORT="REPORT-$ROLE.md"
+CLAUDE="${CLAUDE_BIN:-$HOME/.local/bin/claude}"
+ROLES="$RCC_HOME/config/roles"
+
+[ -f "$TASK_DIR/$BRIEF" ] || { echo "No $BRIEF in $TASK_DIR" >&2; exit 1; }
+[ -f "$ROLES/$ROLE.md" ] || { echo "Unknown role: $ROLE" >&2; exit 1; }
+if [ -f "$TASK_DIR/.rcc/pid" ]; then
+  read -r old_pid old_host < "$TASK_DIR/.rcc/pid" || true
+  if [ "${old_host:-$(hostname)}" = "$(hostname)" ]; then
+    alive=$(kill -0 "$old_pid" 2>/dev/null && echo yes || echo no)
+  else                                                    # the run is on the other login node: ask it (2026-12-06,
+    rc=0; ssh -o BatchMode=yes -o ConnectTimeout=5 "$old_host" "kill -0 $old_pid" >/dev/null 2>&1 || rc=$?   # (PRA004 got 3 at once)
+    alive=$([ $rc -eq 0 ] && echo yes || { [ $rc -eq 255 ] && echo unknown || echo no; })
+    if [ "$alive" = unknown ] && tail -c 65536 "$TASK_DIR/.rcc/run.jsonl" 2>/dev/null | grep -q '"type":"result"'; then
+      alive=no                                            # node unreachable, but its run had already finished
+    fi
+  fi
+  if [ "$alive" != no ]; then
+    echo "A run is already active in $TASK_DIR (pid $old_pid on ${old_host:-this node}${alive:+, $alive})" >&2; exit 1
+  fi
+fi
+
+mkdir -p "$TASK_DIR/.rcc"
+if [ -f "$TASK_DIR/.rcc/run.jsonl" ]; then
+  # Archive the previous run so a new step never overwrites its history.
+  prev="$TASK_DIR/.rcc/history/$(date -r "$TASK_DIR/.rcc/run.jsonl" +%Y%m%d-%H%M%S)"
+  mkdir -p "$prev"
+  for f in run.jsonl run.err guard.log system-prompt.md; do
+    [ -f "$TASK_DIR/.rcc/$f" ] && mv "$TASK_DIR/.rcc/$f" "$prev/"
+  done
+  for f in "$TASK_DIR"/REPORT*.md "$TASK_DIR/.agent-state.md"; do
+    [ -f "$f" ] && cp "$f" "$prev/"
+  done
+fi
+# The task's code (task.json "code"; tasks without one are VASP) adds its notes after the role: config/roles/code-<code>.md,
+# keeping its shared sections and only this role's "## Setup", "## Triage" or "## Analysis" section.
+CODE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("code") or "vasp")' "$TASK_DIR/.rcc/task.json" 2>/dev/null || echo vasp)"
+[[ "$CODE" =~ ^[a-z0-9]+$ ]] || CODE="vasp"
+cat "$ROLES/protocol-sonnet.md" "$ROLES/researcher.md" "$ROLES/$ROLE.md" > "$TASK_DIR/.rcc/system-prompt.md"
+if [ -f "$ROLES/code-$CODE.md" ]; then
+  printf '\n' >> "$TASK_DIR/.rcc/system-prompt.md"
+  awk -v role="$ROLE" 'BEGIN {keep = 1}
+    /^## / {h = tolower($0); keep = 1; if (h ~ /^## (setup|triage|analysis)([ :(]|$)/) keep = (index(h, "## " role) == 1)}
+    keep' "$ROLES/code-$CODE.md" >> "$TASK_DIR/.rcc/system-prompt.md"
+else
+  echo "rcc-run: no notes for code '$CODE' ($ROLES/code-$CODE.md)" >&2
+fi
+cat "$ROLES/writing.md" >> "$TASK_DIR/.rcc/system-prompt.md"
+[ -f "$RCC_HOME/config/cluster-notes.md" ] && cat "$RCC_HOME/config/cluster-notes.md" >> "$TASK_DIR/.rcc/system-prompt.md"
+# Lab standards and this task's system page (copied from the hub by hub/rcc standards-sync).
+SYSTEM="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("system", ""))' "$TASK_DIR/.rcc/task.json" 2>/dev/null || true)"
+[[ "$SYSTEM" =~ ^[a-z0-9-]+$ ]] || SYSTEM=""
+# The standards leave out another code's own section ("## ... (QE)" or "## ... (VASP)").
+if [ -f "$RCC_HOME/config/standards.md" ]; then
+  printf '\n' >> "$TASK_DIR/.rcc/system-prompt.md"
+  awk -v code="$CODE" '/^## / {skip = ($0 ~ /\(QE\)[[:space:]]*$/ && code != "qe") || ($0 ~ /\(VASP\)[[:space:]]*$/ && code != "vasp")}
+    !skip' "$RCC_HOME/config/standards.md" >> "$TASK_DIR/.rcc/system-prompt.md"
+fi
+f="$RCC_HOME/config/systems/$SYSTEM.md"
+[ -n "$SYSTEM" ] && [ -f "$f" ] && { printf '\n'; cat "$f"; } >> "$TASK_DIR/.rcc/system-prompt.md"
+# The lab's memory kept for researchers (config/memory/, copied from the hub by hub/rcc standards-sync): the facts for
+# this role, code, cluster (local.env's first line names it) and project, one line each.
+PROJECT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("project") or "")' "$TASK_DIR/.rcc/task.json" 2>/dev/null || true)"
+[[ "$PROJECT" =~ ^[a-z0-9-]+$ ]] || PROJECT=""
+HOST_CLUSTER="$(sed -n '1s/^#[[:space:]]*\([A-Za-z]*\).*/\1/p' "$RCC_HOME/config/local.env" 2>/dev/null | tr 'A-Z' 'a-z' || true)"
+python3 "$RCC_HOME/station/lab_memory.py" "$ROLE" "$CODE" "$HOST_CLUSTER" "$PROJECT" --log "$TASK_DIR/.rcc/memory.tsv" \
+  >> "$TASK_DIR/.rcc/system-prompt.md" 2>/dev/null || true             # memory.tsv: which facts were listed (and opened)
+
+# Per-cluster settings (written by hub/deploy.sh). RCC_READ_DIRS: folders researchers may
+# read and search. Writes stay confined to the task dir by hooks/guard.py.
+RCC_READ_DIRS=""
+[ -f "$RCC_HOME/config/local.env" ] && . "$RCC_HOME/config/local.env"
+# The Read tool renders PDF pages with poppler's pdftoppm: a module (Bouchet) or a conda env's bin (Expanse).
+[ -n "${RCC_PDF_PATH:-}" ] && export PATH="$PATH:$RCC_PDF_PATH"
+if [ -n "${RCC_PDF_MODULES:-}" ]; then
+  set +u
+  type module >/dev/null 2>&1 || for f in /etc/profile.d/z01_lmodinit.sh /etc/profile.d/modules.sh; do [ -f "$f" ] && . "$f"; done
+  module load $RCC_PDF_MODULES >/dev/null 2>&1 || echo "rcc-run: could not load $RCC_PDF_MODULES (PDFs won't be readable)" >&2
+  set -u
+fi
+READ_ARGS=()
+for d in $RCC_READ_DIRS; do
+  [ -d "$d" ] && READ_ARGS+=(--add-dir "$(cd "$d" && pwd -P)")
+done
+if [ -d "$RCC_HOME/config/memory" ]; then READ_ARGS+=(--add-dir "$RCC_HOME/config/memory"); fi
+if [ -d "$RCC_HOME/config/templates" ]; then READ_ARGS+=(--add-dir "$RCC_HOME/config/templates"); fi   # the lab's analysis templates
+
+PROMPT="Your brief is $BRIEF in the current directory. Write your report to $REPORT and your summary to SUMMARY-$ROLE.json."
+if [ "$BRIEF" != "BRIEF.md" ]; then
+  PROMPT="$PROMPT Background on this task is in BRIEF.md and earlier REPORT-*.md files; read them only if you need them."
+fi
+
+export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1     # the lab's memory comes from the hub (config/memory/), not Claude Code's
+export RCC_HOME
+export RCC_TASK_DIR="$TASK_DIR"
+export RCC_ROLE="$ROLE"                       # the guard notes which memory facts this role opens
+export PATH="$RCC_HOME/bin:$PATH"
+cd "$TASK_DIR"
+nohup "$CLAUDE" -p "$PROMPT" \
+  --model "$MODEL" \
+  --effort "$EFFORT" \
+  --tools "Bash,Read,Write,Edit" \
+  --strict-mcp-config \
+  --settings "$RCC_HOME/config/researcher-settings.json" \
+  --append-system-prompt-file "$TASK_DIR/.rcc/system-prompt.md" \
+  ${READ_ARGS[@]+"${READ_ARGS[@]}"} \
+  --max-turns 60 \
+  --output-format stream-json --verbose \
+  > .rcc/run.jsonl 2> .rcc/run.err < /dev/null &
+echo "$! $(hostname)" > .rcc/pid
+echo "Started $ROLE ($MODEL, effort $EFFORT) as pid $! on $(hostname) in $TASK_DIR"

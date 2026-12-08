@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# Talk to the lab master (Opus).
+#   hub/labmaster                  planning conversation in this terminal
+#   hub/labmaster review           review new reports on both clusters, then summarize (headless)
+#   hub/labmaster card <task> <cluster> "<what changed>"   review one out-of-date desk card again ("Review it again")
+#   hub/labmaster outline "<request>"   a plan as an outline: only the decisions, for the user to decide on the desk
+#   hub/labmaster draft <O###>     draft the tasks of an outline the user decided (hub/outlines.py)
+#   hub/labmaster "<request>"      one-shot request or reply (headless): answers, updates items or drafts
+#   hub/labmaster discuss <task> "<message>"   one turn of the Discuss box on a desk card (resumes the thread)
+#   hub/labmaster discuss-project <slug> "<message>"   one turn of "Ask about this project" in a project room
+#   hub/labmaster deck <deck-id>   write the narrative of a slide deck (hub/lab/decks/<id>.json, built by hub/deck.py)
+#   hub/labmaster question <slug>  plan a question the user worked through with Fock ("Make it work"; hub/lab/questions/<slug>.md)
+# Needs an open SSH connection to each cluster: run `ssh <cluster>` once first (Duo).
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$HERE"
+OWNER="$(python3 hub/site_config.py get RCC_OWNER)"   # the lab's owner (site.env), as the prompts name them
+LAB="${RCC_LAB_DIR:-hub/lab}"     # a test copy of hub/lab for a test server
+mkdir -p hub/drafts results "$LAB/logs"
+# Marks his runs for hub/rcc and his guard (hub/lab/guard.py): he never approves, reruns, accepts, cancels or
+# overrides the standards, and runs new-task only in the terminal session, when Claude Code asks the user first.
+export RCC_LABMASTER=headless
+# Claude Code's auto memory would load the builder's notes (same project folder) and can't hold his own; the lab's
+# memory is hub/lab/memory/ (hub/memory.py).
+export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+
+# His prompt is built for each run from what its mode needs (hub/labprompt.py): the user's Opus protocol, the parts of
+# his role the mode uses, the notebook (until the user has reviewed its seed), the lab's memory, and per mode the standards, open items, project pages,
+# library and his last few runs. The diary (hub/lab/.agent-state.md) stopped; each run gets its own state file.
+RUN="$(date +%Y%m%d-%H%M%S)-$$"
+mkdir -p "$LAB/state"
+STATE="$LAB/state/$RUN.md"
+PROMPT_FILE="$LAB/state/$RUN.prompt.md"
+ACTIVE=""
+cleanup() {
+  rm -f "$STATE" "$PROMPT_FILE"
+  if [ -n "$ACTIVE" ]; then rm -f "$LAB/activity.json"; fi
+}
+trap cleanup EXIT
+prompt() {                                        # prompt <mode> [--task T###] [--tasks ...] [--project <slug>] ...
+  python3 hub/labprompt.py build "$@" --state "$STATE" > "$PROMPT_FILE"
+  cp "$PROMPT_FILE" "$LAB/.system-prompt.md"      # the latest one, to look at
+}
+
+ARGS=(--model claude-opus-5-5 --effort xhigh --settings "$LAB/settings.json"
+      --append-system-prompt-file "$PROMPT_FILE"
+      --tools "Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch" --strict-mcp-config)
+
+# What the lab master is doing right now, for the office UI (removed when the run ends).
+activity() {
+  python3 -c 'import json,sys,time; json.dump({"activity": sys.argv[2], "tasks": sys.argv[3:], "since": time.strftime("%Y-%m-%dT%H:%M:%S")}, open(sys.argv[1], "w"))' \
+    "$LAB/activity.json" "$@"
+  ACTIVE=1
+}
+
+# headless "<prompt>" <mode> [<subject>]: one run; what it did goes into his last few runs (hub/lab/runs.jsonl).
+headless() {
+  local log="$LAB/logs/$(date +%Y%m%d-%H%M%S).jsonl" status=0
+  claude -p "$1" "${ARGS[@]}" --max-turns "${TURNS:-40}" --output-format stream-json --verbose < /dev/null > "$log" || status=$?
+  python3 hub/labprompt.py record "$log" "$2" "${3:-}" || true
+  [ "$status" -eq 0 ] || return "$status"
+  python3 - "$log" <<'EOF'
+import json, sys
+for line in open(sys.argv[1]):
+    event = json.loads(line)
+    if event.get("type") == "result":
+        print(event.get("result", ""))
+EOF
+  echo
+  echo "(log: $log)"
+}
+
+# One turn of a conversation with the user about a task. The session id is kept, so the next turn resumes it.
+#   discuss_turn <key> "<message>" "<first prompt>" <mode>
+discuss_turn() {
+  local key="$1" msg="$2" first="$3" sess="$LAB/discuss/$1.session" prompt resume=()
+  local log="$LAB/logs/$(date +%Y%m%d-%H%M%S)-discuss.jsonl"
+  mkdir -p "$LAB/discuss"
+  if [ -s "$sess" ]; then
+    resume=(--resume "$(cat "$sess")")
+    prompt="$OWNER: $msg"
+  else
+    prompt="$first $OWNER: $msg"
+  fi
+  local status=0
+  claude -p "$prompt" "${ARGS[@]}" ${resume[@]+"${resume[@]}"} --max-turns 20 --output-format stream-json --verbose < /dev/null > "$log" || status=$?
+  python3 hub/labprompt.py record "$log" "$4" "$1" || true
+  [ "$status" -eq 0 ] || return "$status"
+  python3 - "$log" "$sess" <<'EOF'
+import json, sys
+for line in open(sys.argv[1]):
+    try:
+        event = json.loads(line)
+    except ValueError:
+        continue
+    if event.get("type") == "result":
+        print(event.get("result", ""))
+        if event.get("session_id"):
+            open(sys.argv[2], "w").write(event["session_id"])
+EOF
+}
+
+case "${1:-}" in
+  "")
+    prompt terminal
+    activity "meeting with $OWNER"
+    RCC_LABMASTER=terminal claude "${ARGS[@]}" ;;
+  discuss)
+    task="${2:?task}"
+    prompt discuss --task "$task"
+    activity discussing "$task"
+    discuss_turn "$task" "${3:?message}" "Conversation with $OWNER about task $task, from the Discuss box on its desk card (headless: $OWNER reads your reply in the side panel and answers there). Keep it conversational: lead with the answer in 2 to 5 sentences, no headings, and ask one question back when it helps $OWNER decide. Read what you need from results/$task/ (CARD.json, REVIEW-labmaster.md, REPORT-*.md, SUMMARY-*.json) and use hub/rcc context if needed. Don't create tasks, drafts or open items unless $OWNER asks. If the conversation changes a decision or the card, update results/$task/CARD.json in the same format." discuss ;;
+  discuss-project)
+    slug="${2:?project}"
+    prompt discuss-project --project "$slug"
+    activity discussing "project-$slug"
+    discuss_turn "project-$slug" "${3:?message}" "Conversation with $OWNER about the project $slug, from the Ask box in its project room (headless: $OWNER reads your reply there and answers). Read hub/lab/projects/$slug.md first, then only what you need from its tasks' results/ folders and related projects' pages. Keep it conversational: lead with the answer in 2 to 5 sentences, no headings, and ask one question back when it helps. If $OWNER asks for new work, draft it under hub/drafts/ with \"project\": \"$slug\" in task.json (don't create it). If the conversation settles something, update the project page (Decisions, Current question, Next, Related)." discuss-project ;;
+  discuss-memory)
+    # The user asks about a lab memory card waiting for review (the Memory window); the hub writes the card to a file.
+    card="${2:?card id}"; brief="${4:?card brief file}"
+    prompt discuss
+    activity discussing "memory-$card"
+    discuss_turn "memory-$card" "${3:?message}" "Conversation with $OWNER about lab memory card $card, from the Memory window (headless: $OWNER reads your reply there and answers). The card and who suggested it:
+$(cat "$brief")
+Explain where it came from and what it rests on, citing the files. When it came from a researcher's lesson or the nightly review, read the report or files it cites and answer for them; when it came from your own suggestion, say what you saw. Keep it conversational: lead with the answer in 2 to 5 sentences, no headings, and ask one question back when it helps $OWNER decide. Approving, editing and rejecting cards are $OWNER's: if the card is wrong or overstated, say how you'd word it so $OWNER can Edit it." discuss ;;
+  deck)
+    id="${2:?deck id}"; file="$LAB/decks/$id.json"
+    [ -f "$file" ] || { echo "No deck $file (build it with python3 hub/deck.py)" >&2; exit 1; }
+    prompt deck --deck "$id"
+    activity writing "deck-$id"
+    ARGS[3]=medium                                      # summarizing reviewed work needs less effort than reviewing it
+    headless "Deck mode (headless, so you can't ask questions). Write the narrative for the slide deck $file. Its audience is in \"audience\": me means $OWNER themself, group means their advisor or research group. Don't edit the deck. Write one file, $LAB/decks/$id.narrative.json, shaped like this: {\"summary\": \"...\", \"projects\": {\"<project slug>\": {\"why\": \"...\", \"field\": \"...\", \"learned\": \"...\", \"highlights\": [\"<task id>\", ...], \"rows\": {\"<task id>\": \"...\"}, \"results\": {\"<task id>\": {\"headline\": \"...\", \"key\": {\"value\": \"...\", \"label\": \"...\"}, \"answers\": \"...\", \"published\": \"...\"}}}}, \"glossary\": {\"<term>\": \"<definition>\"}}. Use the full task ids and project slugs from the deck. Every result in a project's results table gets a row; only its 2 or 3 most telling results go in highlights and results.
+Write about the science only: what was studied, what the calculations established, and how that answers the project's question. Never mention compute: no SUs, jobs, cores, hours, clusters, reruns or researcher steps.
+- summary: 1-2 sentences on what the range established.
+- why: 1-2 sentences on why the project's question matters now. field: 2-3 sentences on where it sits among the field's open problems, drawn only from the project's reading lists (hub/literature/L###-*/list.json, including each paper's why) and the references the reports cite. If the lab has nothing on file, write: No literature on file yet; ask Hartree.
+- rows: the finding in at most 15 words.
+- headline: the finding in one line with its key number. key: that one number to show big, value with its unit (3.017 eV, −0.950 J/m², +0.53 eV/ZrO2) and a label of at most 6 words (indirect gap, A→Γ). answers: 2-3 sentences on what it settles for the question. published: compare with published or experimental values that the reports or reading lists quote, citing Author Year; if none is on file, write: No published value on file.
+- learned: 3-5 sentences on what the range's results add up to, with the caveats that limit them (settings the system page marks untested count).
+- glossary: every technical term, method, abbreviation or lab label your text or the deck uses that hub/lab/glossary.json doesn't have yet (for example D3, HSE06, s0, s1, √3×√3, ↑↑↓, ISIF), written exactly as it appears, each with one plain sentence of at most 25 words. Define lab labels from the reports (what s0 is in that task), not from general knowledge.
+For group, write for an advisor who hasn't followed the work: define terms once, third person. For me, plain and direct.
+Read only what you need: each task's results/<task>/REPORT-analysis.md, REVIEW-labmaster.md, CARD.json and SUMMARY-analysis.json, the project pages, reading lists, system pages, and the notes of the project's library papers (hub/library/notes/), which are the best source for published values and the field's open problems. Never add a reference the lab hasn't recorded. End with one line: how many fields you wrote." deck "$id"
+    python3 hub/deck.py merge "$id" && python3 hub/deck.py resolve "$id" ;;
+  question)
+    slug="${2:?question}"; note="$LAB/questions/$slug.md"
+    [ -f "$note" ] || { echo "No question note $note" >&2; exit 1; }
+    prompt question --question "$slug"
+    activity planning "question-$slug"
+    headless "Headless request, so you can't ask questions. $OWNER worked this question through with Fock, their thinking partner, and clicked Make it work: handle it as a request from $OWNER (see Questions from Fock in your role). Your final answer must start with one line the hub reads: \`Ready: yes\`, or \`Not ready: <what's missing, in one sentence>\`. Not ready: say in a few lines what's missing and what would make it ready (Fock answers it with $OWNER), and write no outline. Ready: Return the plan as an outline, not drafts: $OWNER drives each plan in two steps. Now you list only the decisions the plan needs; $OWNER decides each on their desk; then a second run drafts exactly what they chose. Read what you need first (your role, STANDARDS.md, the system pages, the lab's memory, the project page). Answer with a few plain sentences (what you understood, the plan's shape: steps, which run in parallel, rough cost), then one fenced json block, exactly this shape:
+\`\`\`json
+{\"outline\": {\"title\": \"3 to 8 words\", \"goal\": \"one sentence\", \"steps\": [\"1. ...\", \"2. ...\"], \"decisions\": [{\"question\": \"...\", \"options\": [{\"label\": \"...\", \"detail\": \"what it means, cost or caveat\"}], \"recommend\": 0, \"why\": \"why you recommend it, citing the lab's results, standards or papers\"}], \"settled\": [\"what STANDARDS.md, a system page or the memory already decides, so you don't ask\"], \"cost\": \"rough SU or core-hours, and on which cluster\", \"notes\": \"risks, open points\"}}
+\`\`\`
+Ask about every choice that changes the science or the cost and isn't already settled: the structure source, cell and supercell size, functional and +U or D3, what is varied and over which range, which properties, code, programs and cluster, how many jobs. Give 2 to 4 options each, the one you recommend as \"recommend\" (its index, 0 is the first). Don't write anything under hub/drafts/ in this run. The note's \`codes\`, \`programs\` and \`cluster\` (frontmatter) and its Tools section are $OWNER's choice of code and cluster: list them under settled. The question note ($note), in full:
+
+$(cat "$note")" question "$slug" ;;
+  card)
+    task="${2:?task}"; cluster="${3:?cluster}"
+    prompt card --task "$task"
+    activity reviewing "$task"
+    ARGS[3]=high                                        # one task, not the whole inbox
+    headless "One-card mode (headless, so you can't ask questions). $OWNER clicked Review it again on the desk card of $task ($cluster): results/$task/CARD.json is out of date. What the hub saw since you saved it: ${4:-nothing it could place}
+Follow One card again in your role, then end with at most 2 lines for $OWNER: the card's verdict now, and whether the review changed." card "$task" ;;
+  review)
+    CLUSTER_IDS="$(python3 hub/site_config.py clusters)"
+    tasks="$(for c in $CLUSTER_IDS; do hub/rcc $c inbox 2>/dev/null; done | python3 -c 'import json,sys; print(" ".join(j["task"] for j in map(json.loads, sys.stdin) if j.get("needs_review")))')" || tasks=""
+    prompt review --tasks $tasks
+    activity reviewing $tasks
+    # 2026-12-06: reviews of 3-4 tasks ran out of a fixed 40 turns with nothing saved (he read everything, edited
+    # system pages, and never reached the reviews). A full review is ~10-12 turns per task, so the cap grows with the
+    # tasks, and he finishes each task (review uploaded, card written) before opening the next, pages and lessons last.
+    n=$(wc -w <<< "$tasks"); [ "$n" -ge 1 ] || n=1
+    TURNS=$((20 + 12 * n)); [ "$TURNS" -le 80 ] || TURNS=80
+    headless "Review mode (headless, so you can't ask questions). Run $(for c in $CLUSTER_IDS; do printf '`hub/rcc %s inbox` ' "$c"; done)and review every task that needs review, one task at a time: read what that task needs, then write and upload its REVIEW-labmaster.md, write its results/<task>/CARD.json, and send its no-compute housekeeping to the researcher yourself, all before you open the next task. You have $TURNS turns for $n task(s), so a review that is cut off keeps the tasks already finished. Only after every task is done: file what stays open as open items (\`hub/rcc lab item add\`) and close the ones a reviewed run applied (\`hub/rcc lab item done\`), suggest lasting lessons to the lab's memory, and propose system page or STANDARDS.md edits (skip these when few turns are left, and say so). End with at most 5 lines for $OWNER: which cards need them and why. Don't mention a cluster with nothing to review." review ;;
+  outline)
+    prompt plan
+    activity planning
+    headless "Headless request, so you can't ask questions. Return the plan as an outline, not drafts: $OWNER drives each plan in two steps. Now you list only the decisions the plan needs; $OWNER decides each on their desk; then a second run drafts exactly what they chose. Read what you need first (your role, STANDARDS.md, the system pages, the lab's memory, the project page). Answer with a few plain sentences (what you understood, the plan's shape: steps, which run in parallel, rough cost), then one fenced json block, exactly this shape:
+\`\`\`json
+{\"outline\": {\"title\": \"3 to 8 words\", \"goal\": \"one sentence\", \"steps\": [\"1. ...\", \"2. ...\"], \"decisions\": [{\"question\": \"...\", \"options\": [{\"label\": \"...\", \"detail\": \"what it means, cost or caveat\"}], \"recommend\": 0, \"why\": \"why you recommend it, citing the lab's results, standards or papers\"}], \"settled\": [\"what STANDARDS.md, a system page or the memory already decides, so you don't ask\"], \"cost\": \"rough SU or core-hours, and on which cluster\", \"notes\": \"risks, open points\"}}
+\`\`\`
+Ask about every choice that changes the science or the cost and isn't already settled: the structure source, cell and supercell size, functional and +U or D3, what is varied and over which range, which properties, code, programs and cluster, how many jobs. Give 2 to 4 options each, the one you recommend as \"recommend\" (its index, 0 is the first). Don't write anything under hub/drafts/ in this run. Request from $OWNER: ${2:?request}" outline ;;
+  draft)
+    oid="${2:?outline}"
+    plan_text="$(python3 hub/outlines.py prompt "$oid")" || { echo "No decided outline $oid" >&2; exit 1; }
+    prompt plan
+    activity planning "$oid"
+    headless "Draft mode (headless, so you can't ask questions). $OWNER decided the plan below, choice by choice. Draft its tasks under hub/drafts/ exactly as decided, and put \"outline\": \"$oid\" in each task.json. A choice $OWNER wrote in their own words overrides your recommendation. Don't add steps, change a decided choice, or create tasks. Anything you need that nobody decided: write \"Not decided: <what>\" in the brief and list it in your answer; don't choose it silently. End with what you drafted (one line per draft) and any Not decided points.
+
+$plan_text" draft "$oid" ;;
+  *)
+    prompt plan
+    activity planning
+    headless "Headless request, so you can't ask questions. Draft the tasks under hub/drafts/ but don't create them. End with the plan, what $OWNER needs to decide, and the exact \`hub/rcc <cluster> new-task <slug>\` commands to run. Request from $OWNER: $*" plan ;;
+esac

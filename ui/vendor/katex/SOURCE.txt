@@ -1,0 +1,2 @@
+KaTeX 0.19.1 (MIT), from registry.npmjs.org/katex/-/katex-0.19.1.tgz (sha512 checked 2026-12-03).
+Only katex.mjs, katex.min.css, the woff2 fonts and LICENSE are kept; ui/math.js renders $...$ in the office.

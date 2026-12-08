@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Pseudopotential (UPF) identity without reading the files into context: element, type (US, PAW, NC),
+# functional, valence, the UPF's suggested cutoffs, the SSSP set's recommended cutoffs and its md5 check.
+#   rcc-upf <file.UPF>...               identity lines
+#   rcc-upf <input.in>                  the species of a QE input, from its pseudo_dir, checked against its cutoffs
+#   rcc-upf --set pbe|pbesol Sr Ti O    the SSSP precision entries for those elements on this cluster
+# SSSP cutoffs are a starting point for convergence tests, not converged values.
+set -euo pipefail
+RCC_HOME="$(cd "$(dirname "$0")/.." && pwd -P)"
+RCC_STATION_PYTHON="python3"
+[ -f "$RCC_HOME/config/local.env" ] && . "$RCC_HOME/config/local.env"
+export RCC_SSSP_PBE="${RCC_SSSP_PBE:-}" RCC_SSSP_PBESOL="${RCC_SSSP_PBESOL:-}"
+exec "$RCC_STATION_PYTHON" "$RCC_HOME/station/qe_io.py" upf "$@"

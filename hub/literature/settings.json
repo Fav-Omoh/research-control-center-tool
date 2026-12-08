@@ -1,0 +1,43 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(hub/lit:*)",
+      "Read(hub/lab/uploads/**)",
+      "Read(hub/library/papers/**)",
+      "Read(hub/library/notes/**)",
+      "Write(hub/library/notes/**)"
+    ],
+    "deny": [
+      "WebFetch",
+      "WebSearch",
+      "Edit",
+      "Glob",
+      "Grep",
+      "Agent",
+      "Task",
+      "NotebookEdit",
+      "Bash(curl:*)",
+      "Bash(wget:*)",
+      "Bash(python:*)",
+      "Bash(python3:*)",
+      "Bash(ssh:*)",
+      "Bash(rm:*)",
+      "Bash(cat:*)",
+      "Read(**/Talk/**)",
+      "Edit(**/Talk/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/hub/literature/guard.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

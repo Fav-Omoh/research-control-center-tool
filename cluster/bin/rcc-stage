@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# Run calculations in scratch while the task folder stays in project space (Expanse).
+# Called from job.sh (never by researchers):
+#   RUN=$(rcc-stage in scf bands)   copy task/<dir> inputs to $RCC_SCRATCH_RUNS/<task>/<dir>, print that root
+#   rcc-stage out scf bands         copy small outputs back to task/<dir>
+# "out" copies every top-level file under 500 MB (so CONTCAR, XDATCAR, OUTCAR, *.out always come back) except restart data (WAVECAR,
+# CHGCAR, CHG, vaspout.h5, WAVEDER, QE wavefunctions and mixing files, wannier90 UNK/mmn/amn, EPW matrices), POTCAR and stop
+# requests (STOPCAR, <prefix>.EXIT); folders such as QE's outdir/<prefix>.save and _ph0/ stay in scratch.
+# It copies the files that decide the result first (rcc-stop.txt and done, CONTCAR, OSZICAR, CRASH, QE *.in, *.win, *.out, *.wout,
+# hp.x's U, OUTCAR), smallest first, then the rest (XDATCAR, vasprun.xml, ...): at the time limit Slurm kills the job's EXIT trap
+# 30 s after its TERM, and T023's job 54592014 got only XDATCAR back (2026-10-02). Each file is copied to .<name>.rcc-part and
+# renamed, so a kill never leaves a half-written OUTCAR under its own name. A file already in the task folder with the same
+# size and time is skipped.
+#   rcc-stage out --since <epoch> --list <dir>...   the station's repair after a job ends: only files changed since
+#                                                    <epoch> (the job's own outputs), and print each one it copies
+# "in" first moves VASP restart data an earlier run left in the scratch folder (WAVECAR, CHGCAR, CHG, vaspout.h5, WAVEDER,
+# WFULL*) to <dir>/stale-restart-<time>/ when the task's POSCAR isn't that run's last geometry (its CONTCAR, else its POSCAR),
+# since VASP reads a WAVECAR it finds (T023, 2026-10-16). Continuations keep it: POSCAR copied from that CONTCAR, restart files
+# copied into "$RUN/<dir>" after "in", or "rcc-stage in --keep-restart <dir>...".
+# "in" also removes stop requests an earlier job left in scratch (STOPCAR, <prefix>.EXIT, rcc-stop.txt; see rcc-stop-before) and
+# never copies them in, so a new run doesn't stop at once.
+# Quantum ESPRESSO: restart data lives in <outdir>/<prefix>.save (and <prefix>.wfc*, _ph*/ for ph.x). "in" moves it aside
+# the same way when no pw.x input in the folder describes the structure it holds (data-file-schema.xml), unless an input
+# continues on purpose (restart_mode = 'restart') or --keep-restart is given (station/qe_io.py stale).
+set -euo pipefail
+umask 077                                          # scratch copies include POTCARs
+RCC_HOME="$(cd "$(dirname "$0")/.." && pwd -P)"
+RCC_SCRATCH_RUNS=""
+[ -f "$RCC_HOME/config/local.env" ] && . "$RCC_HOME/config/local.env"
+[ -n "$RCC_SCRATCH_RUNS" ] || { echo "rcc-stage: RCC_SCRATCH_RUNS not set in config/local.env" >&2; exit 1; }
+
+task="$(cd "${SLURM_SUBMIT_DIR:-.}" && pwd -P)"  # job.sh is submitted from the task folder or a subfolder
+while [ ! -f "$task/.rcc/task.json" ]; do
+  [ "$task" = / ] && { echo "rcc-stage: not inside a task folder" >&2; exit 1; }
+  task="$(dirname "$task")"
+done
+run="$RCC_SCRATCH_RUNS/$(basename "$task")"
+mode="${1:?usage: rcc-stage in|out [--keep-restart] [--since <epoch>] [--list] <dir>...}"; shift
+keep=false; since=0; list=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --keep-restart) keep=true; shift ;;
+    --since) since="${2:?--since needs seconds since 1970}"; shift 2 ;;
+    --list) list=true; shift ;;
+    *) break ;;
+  esac
+done
+case "$since" in ''|*[!0-9]*) echo "rcc-stage: --since needs seconds since 1970" >&2; exit 1 ;; esac
+[ $# -gt 0 ] || set -- .
+
+# A job submitted from a subfolder (checks/, triage-1/) may name its folders relative to that subfolder
+# (si_uud) or to the task (checks/si_uud). Use the subfolder when every named folder is there; the
+# scratch root printed for "in" is then that subfolder's scratch copy, so `cd "$RUN/$D"` works either way.
+sub="$(cd "${SLURM_SUBMIT_DIR:-.}" && pwd -P)"; sub="${sub#$task}"; sub="${sub#/}"
+pre=""
+if [ -n "$sub" ]; then
+  pre="$sub/"
+  for d in "$@"; do [ -d "$task/$sub/$d" ] || { pre=""; break; }; done
+fi
+
+if stat -c %s / >/dev/null 2>&1; then              # "<bytes> <mtime>" (GNU stat on the clusters, BSD stat on a Mac)
+  size_time() { stat -c '%s %Y' "$1"; }
+else
+  size_time() { stat -f '%z %m' "$1"; }
+fi
+skipped() {   # never copied back: restart data, POTCARs, stop requests, markers that belong in the task folder
+  case "$1" in
+    WAVECAR|CHGCAR|CHG|vaspout.h5|WAVEDER|WFULL*|POTCAR*|*.wfc*|*.mix*|*.hub*|UNK*|*.mmn|*.amn|*.epmatwp*|*.epb*|*.dvscf*) return 0 ;;
+    STOPCAR|*.EXIT|RUNNING|.*.rcc-part) return 0 ;;
+  esac
+  return 1
+}
+essential() { # what the station's check reads: copied first
+  case "$1" in
+    rcc-stop.txt|done|CONTCAR|OSZICAR|OUTCAR|CRASH|*.in|*.win|*.out|*.wout|*.Hubbard_parameters.dat) return 0 ;;
+  esac
+  return 1
+}
+stage_out() { # <scratch folder> <task folder> <label>
+  local src="$1" dst="$2" label="$3" pass n f st dt n_ok=0 bad=""
+  rm -f "$dst"/.*.rcc-part 2>/dev/null || true      # copies a kill cut short
+  for pass in first rest; do
+    while IFS= read -r n; do
+      f="$src/$n"
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      skipped "$n" && continue
+      if essential "$n"; then [ $pass = first ] || continue; else [ $pass = rest ] || continue; fi
+      st=$(size_time "$f") || continue
+      [ "${st% *}" -le 523239424 ] || continue        # under 500 MB (find -size -500M)
+      [ "${st#* }" -ge "$since" ] || continue          # --since: only what changed since then
+      dt=$(size_time "$dst/$n" 2>/dev/null) || dt=""
+      [ "$st" = "$dt" ] && continue                    # already there
+      if cp -p "$f" "$dst/.$n.rcc-part" && mv -f "$dst/.$n.rcc-part" "$dst/$n"; then
+        n_ok=$((n_ok + 1))
+        $list && echo "$label$n"
+      else
+        rm -f "$dst/.$n.rcc-part" 2>/dev/null || true
+        bad="$bad $n"
+      fi
+    done < <(ls -1ArS "$src" 2>/dev/null)             # smallest first
+  done
+  label="${label%/}"
+  [ -z "$bad" ] || { echo "rcc-stage: out ${label:-.}: copy error for$bad" >&2; return 1; }
+  [ "$n_ok" = 0 ] || echo "rcc-stage: out ${label:-.}: $n_ok file(s) copied back" >&2
+  return 0
+}
+
+status=0
+for d in "$@"; do
+  case "$d" in /*|*..*) echo "rcc-stage: $d must be a subfolder of the task" >&2; exit 1 ;; esac
+  d="$pre$d"; d="${d%/.}"
+  case "$mode" in
+    in)
+      mkdir -p "$run/$d"
+      stops=""                                     # stop requests an earlier job left (rcc-stop-before)
+      for f in "$run/$d"/STOPCAR "$run/$d"/rcc-stop.txt "$run/$d"/*.EXIT "$run/$d"/*/*.EXIT; do
+        [ -f "$f" ] || continue
+        rm -f "$f"; stops="$stops ${f#$run/$d/}"
+      done
+      [ -z "$stops" ] || echo "rcc-stage: $d: removed an earlier job's stop request from scratch:$stops" >&2
+      last="$run/$d/CONTCAR"; [ -s "$last" ] || last="$run/$d/POSCAR"   # the geometry the old restart data belongs to
+      if ! $keep && [ -s "$last" ] && [ -f "$task/$d/POSCAR" ] && ! cmp -s "$task/$d/POSCAR" "$last"; then
+        aside="$run/$d/stale-restart-$(date +%Y%m%d-%H%M%S)"; moved=""
+        for f in "$run/$d"/WAVECAR "$run/$d"/CHGCAR "$run/$d"/CHG "$run/$d"/vaspout.h5 "$run/$d"/WAVEDER "$run/$d"/WFULL*; do
+          [ -f "$f" ] || continue
+          mkdir -p "$aside"; mv "$f" "$aside/"; moved="$moved $(basename "$f")"   # a failed move stops the job
+        done
+        [ -z "$moved" ] || echo "rcc-stage: $d: POSCAR isn't the last run's geometry; moved its$moved to $aside" >&2
+      fi
+      if ! $keep && ls "$task/$d"/*.in >/dev/null 2>&1; then     # QE restart data from another structure
+        base="$run/$d"; base="${base%/.}"
+        if stale_qe="$("${RCC_STATION_PYTHON:-python3}" "$RCC_HOME/station/qe_io.py" stale "$task/$d" "$base" 2>/dev/null)"; then
+          if [ -n "$stale_qe" ]; then
+            aside="$base/stale-restart-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$aside"; n=0
+            while IFS= read -r f; do
+              case "$f" in "$base"/*) [ -e "$f" ] && { mv "$f" "$aside/"; n=$((n + 1)); } ;; esac   # never outside this scratch folder
+            done <<< "$stale_qe"
+            echo "rcc-stage: $d: QE restart data in scratch belongs to another structure; moved $n item(s) to $aside" >&2
+          fi
+        else
+          echo "rcc-stage: $d: couldn't check QE restart data (no python?); left it as is" >&2
+        fi
+      fi
+      find "$task/$d" -maxdepth 1 -type f ! -name 'slurm-*.out' ! -name RUNNING ! -name done \
+        ! -name STOPCAR ! -name '*.EXIT' ! -name rcc-stop.txt ! -name '.*.rcc-part' \
+        -exec cp -p {} "$run/$d/" \; ;;
+    out)
+      [ -d "$run/$d" ] || continue
+      [ -d "$task/$d" ] || { echo "rcc-stage: out $d: no such folder in the task" >&2; status=1; continue; }
+      label="$d/"; [ "$d" = . ] && label=""
+      stage_out "$run/$d" "$task/$d" "$label" || status=1 ;;
+    *) echo "rcc-stage: unknown mode $mode" >&2; exit 1 ;;
+  esac
+done
+[ "$mode" = in ] && echo "$run${pre:+/${pre%/}}"
+exit $status

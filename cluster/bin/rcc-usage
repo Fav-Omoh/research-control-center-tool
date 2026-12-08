@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Job resource ledger for this cluster (run/usage.jsonl), and job sizing from it.
+#   rcc-usage [list [-n N]]               recent records: size, time, memory per calculation
+#   rcc-usage like <dir>... [--ranks N]   estimate walltime and memory for planned folder(s)
+#   rcc-usage plan <dir>... [--within H] the layout to ask for: partition, nodes, ranks, NCORE/KPAR, walltime, cost
+#   rcc-usage scaling <dir>...            seconds per SCF step of a scaling test, as a table for the system page
+#   rcc-usage backfill                    record every finished job of every task (not for researchers)
+set -euo pipefail
+RCC_HOME="$(cd "$(dirname "$0")/.." && pwd -P)"
+RCC_STATION_PYTHON="python3"
+[ -f "$RCC_HOME/config/local.env" ] && . "$RCC_HOME/config/local.env"
+exec "$RCC_STATION_PYTHON" "$RCC_HOME/station/usage.py" "$@"

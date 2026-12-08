@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Assemble a POTCAR in a task dir from the user's POTCAR library, in POSCAR species order.
+#   rcc-potcar <dir> <dataset>...        e.g.  rcc-potcar . Ba_sv Ti O   or   rcc-potcar scf Ba_sv Ti O
+# Line 6 of POSCAR may give elements (Ba Ti O) or, as VASP 6 CONTCARs do, datasets with a hash
+# (Ba_sv/1a2b3c4d Ti/... O/...); a named dataset must be the one asked for.
+# Contents are only concatenated, never printed; only TITEL identity lines are shown.
+# Refuses to overwrite an existing POTCAR.
+set -euo pipefail
+
+RCC_HOME="$(cd "$(dirname "$0")/.." && pwd -P)"
+TASK_DIR="$(cd "$1" && pwd -P)"
+shift
+if [ -n "${RCC_TASK_DIR:-}" ]; then
+  own="$(cd "$RCC_TASK_DIR" && pwd -P)"
+  case "$TASK_DIR/" in
+    "$own"/*) ;;
+    *) echo "Researchers can only build a POTCAR inside their own task directory." >&2; exit 2 ;;
+  esac
+fi
+RCC_POTCAR_LIB=""
+[ -f "$RCC_HOME/config/local.env" ] && . "$RCC_HOME/config/local.env"
+[ -d "$RCC_POTCAR_LIB" ] || { echo "RCC_POTCAR_LIB not set or missing in config/local.env" >&2; exit 1; }
+[ -f "$TASK_DIR/POSCAR" ] || { echo "No POSCAR in $TASK_DIR" >&2; exit 1; }
+[ -e "$TASK_DIR/POTCAR" ] && { echo "$TASK_DIR/POTCAR already exists; not overwriting" >&2; exit 1; }
+
+species=($(sed -n 6p "$TASK_DIR/POSCAR"))
+[ "${#species[@]}" -eq "$#" ] || { echo "POSCAR lists ${species[*]} but got datasets: $*" >&2; exit 1; }
+files=()
+i=0
+for ds in "$@"; do
+  el="${ds%%_*}"
+  sp="${species[$i]%%/*}"
+  [ "$sp" = "$ds" ] || [ "$sp" = "$el" ] || { echo "Dataset $ds does not match POSCAR species ${species[$i]}" >&2; exit 1; }
+  f="$RCC_POTCAR_LIB/$ds/POTCAR"
+  [ -f "$f" ] || { echo "Missing $f" >&2; exit 1; }
+  files+=("$f")
+  i=$((i + 1))
+done
+
+cat "${files[@]}" > "$TASK_DIR/POTCAR"
+mkdir -p "$TASK_DIR/.rcc"
+grep TITEL "$TASK_DIR/POTCAR" | tee "$TASK_DIR/.rcc/potcar-identity.txt"
+echo "POTCAR written for ${species[*]} from $RCC_POTCAR_LIB"

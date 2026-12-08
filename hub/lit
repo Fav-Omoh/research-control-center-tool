@@ -1,0 +1,1579 @@
+#!/usr/bin/env python3
+"""Reading lists for the user: the only way Hartree (the literature researcher) touches the literature.
+
+    hub/lit title "<3 to 8 words>"                name the list (shown in the office instead of the request)
+    hub/lit new "<prompt>"                        start a list in hub/literature/L###-slug/ (prints its id);
+                                                  links in the prompt are kept as the user's seeds
+    hub/lit seeds                                 identify the links the user gave (runs resolve on each)
+    hub/lit resolve <url>                         identify one link (DOI, arXiv, publisher page, OpenAlex,
+                                                  Semantic Scholar, PubMed, Google Scholar search) as a seed
+    hub/lit search "<query>" [--from YEAR] [--type article|review|preprint] [--n 12]
+                   [--source all|openalex|arxiv|s2]
+    hub/lit related <id> [--refs|--cited-by|--similar] [--n 12]   papers linked to a seed or a find
+    hub/lit add <doi|arXiv:id> "<why suggested>" [--tag must-read|method|data|background]
+    hub/lit remove <doi|arXiv:id> [--why "<why it goes>"]
+    hub/lit move <doi|arXiv:id> <n>               put a paper at position n of its section (1 = top)
+    hub/lit edit <doi|arXiv:id> [--why "<new reason>"] [--tag <tag>]
+    hub/lit scope "<what the list covers now>"    the scope after a refinement (shown under the request)
+    hub/lit assume "<an assumption>" | --clear    what you assumed instead of asking (shown in the list)
+    hub/lit strategy "<how you searched, one or two sentences>"
+    hub/lit revise "<what changed>" "<why: what the user asked>"   log a revision of a finished list
+    hub/lit show                                  the list so far, numbered as rendered
+    hub/lit library                               the lab's library: papers the user keeps, with their PDFs and the lab
+                                                  master's notes, which Hartree may Read
+    hub/lit pdf <doi|arXiv:id>                    fetch an open-access PDF (arXiv, or OpenAlex's open-access copies)
+                                                  into the lab's library, for Read; at most PDF_PER_DAY a day
+    hub/lit log                                   the list's revisions
+    hub/lit render [--final]                      READING-LIST.md + notebooks/literature/<list>.ipynb + HTML
+
+Every command takes --list L### (default: $RCC_LIT_LIST, else the newest list). In a thread turn ($RCC_LIT_LIST
+set) only that list can change; show and log read any list.
+
+Revisions: a finished list keeps its id when it changes. Rev 1 is the first list (or the list as it stood before its
+first change); each `revise` records what changed against the previous revision (papers added, dropped, moved,
+retagged or reworded, the scope) with Hartree's note and the user's reason. `render` refuses changes nobody logged;
+`render --final` (the runner's, after each turn) logs them itself.
+
+Sources: OpenAlex (journals, venues, citations), arXiv (preprints) and Semantic Scholar, merged and
+de-duplicated by DOI/arXiv id. Every paper is resolved again before it's added (Crossref for DOIs,
+arXiv for preprints), so a list can't contain an invented reference, and retractions are checked
+(Crossref/Retraction Watch and OpenAlex). Only metadata and a short abstract snippet are ever shown:
+Hartree judges relevance from them. The PDFs in the lab's library (hub/library/papers/) and his own notes on
+them (hub/library/notes/) he may Read (2026-12-04); `show` marks papers on a list that have one. Web pages given as links are read only for their
+citation meta tags; their text is never printed.
+
+Budgets: OpenAlex's free tier allows about 100 searches a day (single-record lookups are free);
+arXiv asks for one call every 3 s; Semantic Scholar without a key rate-limits hard. Calls are paced
+across processes with lock files, so parallel commands queue instead of failing.
+"""
+import argparse
+import fcntl
+import glob
+import hashlib
+import html
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(HERE, "hub"))
+import site_config  # noqa: E402
+BASE = os.environ.get("RCC_LIT_DIR") or os.path.join(HERE, "hub", "literature")   # override for a test hub
+MAILTO = site_config.MAILTO                # identifies us to Crossref/OpenAlex (their "polite pool"); from site.env
+UA = "ResearchControlCenter/1.0 (mailto:{})".format(MAILTO)
+TAGS = ["must-read", "method", "data", "background"]
+TAG_TITLES = {"must-read": "Start here", "method": "Methods and benchmarks", "data": "Data and measurements",
+              "background": "Background"}
+ATOM = {"a": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
+STOP = set("a an and are as at by for from in into is of on or the to with via using vs versus".split())
+SPACING = {"arxiv": 3.1, "s2": 1.2, "openalex": 0.15, "crossref": 0.1, "web": 0.5}   # seconds between calls
+SOURCE_NAMES = {"openalex": "OpenAlex", "arxiv": "arXiv", "s2": "Semantic Scholar"}
+DOI_RE = re.compile(r"10\.\d{4,9}/[^\s?#\"'<>]+")
+URL_RE = re.compile(r"https?://[^\s<>\"']+")
+
+
+# ---------- HTTP, paced per source across processes ----------
+
+def pace(source):
+    os.makedirs(BASE, exist_ok=True)
+    with open(os.path.join(BASE, ".pace-" + source), "a+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)                     # parallel hub/lit commands queue here
+        f.seek(0)
+        try:
+            last = float(f.read() or 0)
+        except ValueError:
+            last = 0
+        wait = SPACING[source] - (time.time() - last)
+        if wait > 0:
+            time.sleep(wait)
+        f.seek(0)
+        f.truncate()
+        f.write(str(time.time()))
+
+
+def get(url, source, tries=4, limit=None, accept=None):
+    if source == "s2" and s2_resting():
+        raise urllib.error.URLError("rate-limited a moment ago, skipped for now")
+    for n in range(tries):
+        pace(source)
+        try:
+            headers = {"User-Agent": UA}
+            if accept:
+                headers["Accept"] = accept
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.read(limit) if limit else r.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code in (400, 404, 410):
+                return None
+            if exc.code in (429, 500, 502, 503, 504) and n < tries - 1:
+                time.sleep({"arxiv": 5 * (n + 1), "s2": n + 1}.get(source, (1.5, 3, 6)[min(n, 2)]))
+                continue
+            if source == "s2":
+                open(os.path.join(BASE, ".s2-down"), "w").close()
+            raise
+        except (urllib.error.URLError, TimeoutError):
+            if n < tries - 1:
+                time.sleep(3)
+                continue
+            raise
+
+
+def describe(exc):
+    if isinstance(exc, urllib.error.HTTPError):
+        return "HTTP {}{}".format(exc.code, ", rate-limited" if exc.code == 429 else
+                                  ", the site blocks automated access" if exc.code == 403 else "")
+    return str(getattr(exc, "reason", "") or exc) or exc.__class__.__name__
+
+
+def s2_resting():
+    """Semantic Scholar without a key rate-limits hard: after a failure, skip it for two minutes."""
+    try:
+        return time.time() - os.path.getmtime(os.path.join(BASE, ".s2-down")) < 120
+    except OSError:
+        return False
+
+
+def get_json(url, source):
+    body = get(url, source)
+    return json.loads(body) if body else None
+
+
+def clean(text):
+    """Titles from Crossref/OpenAlex can carry JATS/MathML markup (SrTiO<mml:mn>3</mml:mn>...): plain text only."""
+    text = re.sub(r"(</mml:math>|</inline-formula>)(?=\w)", r"\1 ", text or "")
+    # Italic/bold words (many-body<i>GW</i>and) need their spaces back; sub/superscripts stay glued (SrTiO<sub>3</sub>).
+    text = re.sub(r"(?<=\w)(<(?:i|em|b|strong|italic|bold)>)", r" \1", text)
+    text = re.sub(r"(</(?:i|em|b|strong|italic|bold)>)(?=\w)", r"\1 ", text)
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", "", text)).split())
+
+
+# ---------- identifiers ----------
+
+def norm_id(text):
+    """DOI (lower case, no resolver prefix) or arXiv:<id without version>; None if neither."""
+    s = (text or "").strip()
+    s = re.sub(r"^https?://(dx\.)?doi\.org/", "", s, flags=re.I)
+    s = re.sub(r"^doi:\s*", "", s, flags=re.I)
+    m = re.match(r"^10\.48550/arxiv\.(.+)$", s, re.I)
+    if m:
+        s = "arXiv:" + m.group(1)
+    m = re.match(r"^(?:arxiv:\s*|https?://(?:www\.)?arxiv\.org/(?:abs|pdf)/)?(\d{4}\.\d{4,5}|[a-z\-]+(?:\.[a-z]{2})?/\d{7})"
+                 r"(?:v\d+)?(?:\.pdf)?$", s, re.I)
+    if m:
+        return "arXiv:" + m.group(1)
+    if re.match(r"^10\.\d{4,9}/\S+$", s):
+        return s.lower()
+    return None
+
+
+def is_arxiv(pid):
+    return pid.startswith("arXiv:")
+
+
+def link(pid):
+    return "https://arxiv.org/abs/" + pid[6:] if is_arxiv(pid) else "https://doi.org/" + pid
+
+
+# ---------- lists ----------
+
+def list_dir(name):
+    if name:
+        hits = [os.path.join(BASE, name)] if os.path.isdir(os.path.join(BASE, name)) \
+            else sorted(glob.glob(os.path.join(BASE, name + "*")))
+    else:
+        hits = sorted(glob.glob(os.path.join(BASE, "L[0-9][0-9][0-9]-*")))[-1:]
+    hits = [h for h in hits if os.path.isfile(os.path.join(h, "list.json"))]
+    if not hits:
+        sys.exit("No reading list {}. Start one with: hub/lit new \"<prompt>\"".format(name or "yet"))
+    return hits[0]
+
+
+def load(d, edit=False):
+    """A list's data. edit: a command about to change its papers or scope (a finished list gets rev 1 first)."""
+    data = json.load(open(os.path.join(d, "list.json")))
+    data.setdefault("seeds", [])
+    data.setdefault("links", [])
+    if edit and data.get("status") == "ready" and not data.get("revisions"):
+        data["revisions"] = [first_rev(data)]
+    return data
+
+
+def save(d, data):
+    tmp = os.path.join(d, "list.json.tmp")
+    json.dump(data, open(tmp, "w"), indent=1, ensure_ascii=False)
+    os.replace(tmp, os.path.join(d, "list.json"))
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def started(d, data):
+    """The first search or paper of a list that waited for the user's answers: it's being searched now."""
+    if data.get("status") == "clarifying":
+        data["status"] = "searching"
+        save(d, data)
+
+
+def find(data, text):
+    pid = norm_id(text) or text
+    for p in data["papers"]:
+        if pid in (p["id"], p.get("published_doi"), p.get("preprint")):
+            return p
+    sys.exit("{} isn't in the list (hub/lit show prints its ids).".format(pid))
+
+
+# ---------- revisions: a finished list changes in place, and each change is logged ----------
+
+def snapshot(data):
+    """The papers as a revision records them, in order: [id, tag, hash of the reason]."""
+    return [[p["id"], p["tag"], hashlib.sha1(p["why"].encode()).hexdigest()[:8]] for p in data["papers"]]
+
+
+def first_rev(data):
+    data.pop("dropped", None)
+    return {"n": 1, "time": data.get("rendered") or now(), "note": "First list", "count": len(data["papers"]),
+            "scope": data.get("scope"), "papers": snapshot(data)}
+
+
+def ref(p):
+    """A paper as the change log names it (first author, year, title), so dropped papers stay readable."""
+    first = p["authors"][0].split()[-1] if p.get("authors") and p["authors"][0].split() else "?"
+    return {"id": p["id"], "first": first, "year": p.get("year"), "title": (p.get("title") or "")[:160], "tag": p.get("tag")}
+
+
+def longest_run(seq):
+    """Positions of a longest increasing subsequence: the papers that kept their order (the rest moved)."""
+    best, prev = [1] * len(seq), [-1] * len(seq)
+    for i in range(len(seq)):
+        for j in range(i):
+            if seq[j] < seq[i] and best[j] + 1 > best[i]:
+                best[i], prev[i] = best[j] + 1, j
+    i, keep = max(range(len(seq)), key=lambda k: best[k], default=-1), set()
+    while i >= 0:
+        keep.add(i)
+        i = prev[i]
+    return keep
+
+
+def changes(data):
+    """What changed since the last revision: papers added, dropped, moved within their section, retagged or
+    reworded, and the scope. None before rev 1; {} when nothing changed."""
+    revs = data.get("revisions") or []
+    if not revs:
+        return None
+    last, now_ = revs[-1], snapshot(data)
+    before, after = {x[0]: x for x in last["papers"]}, {x[0]: x for x in now_}
+    dropped, by_id = data.get("dropped") or {}, {p["id"]: p for p in data["papers"]}
+    out = {"added": [ref(p) for p in data["papers"] if p["id"] not in before],
+           "removed": [dropped.get(x[0]) or {"id": x[0]} for x in last["papers"] if x[0] not in after],
+           "moved": [], "retagged": [dict(ref(by_id[i]), **{"from": before[i][1], "to": x[1]}) for i, x in after.items()
+                                     if i in before and before[i][1] != x[1]],
+           "reworded": [i for i, x in after.items() if i in before and before[i][2] != x[2]]}
+    for tag in TAGS:                                   # order within each section, among papers that stayed in it
+        old = [x[0] for x in last["papers"] if x[1] == tag and after.get(x[0], [0, None])[1] == tag]
+        new = [x[0] for x in now_ if x[1] == tag and before.get(x[0], [0, None])[1] == tag]
+        pos = {i: n for n, i in enumerate(old)}
+        keep = longest_run([pos[i] for i in new])
+        out["moved"] += [ref(by_id[i]) for n, i in enumerate(new) if n not in keep]
+    if (data.get("scope") or None) != (last.get("scope") or None):
+        out["scope_changed"] = True
+    return {k: v for k, v in out.items() if v}
+
+
+def change_text(c):
+    """'added 4, dropped 3, moved 1' for a revision."""
+    n = lambda k: len(c.get(k) or [])
+    parts = ["added {}".format(n("added")) if n("added") else "", "dropped {}".format(n("removed")) if n("removed") else "",
+             "moved {}".format(n("moved")) if n("moved") else "", "retagged {}".format(n("retagged")) if n("retagged") else "",
+             "{} reason{} reworded".format(n("reworded"), "" if n("reworded") == 1 else "s") if n("reworded") else "",
+             "scope changed" if c.get("scope_changed") else ""]
+    return ", ".join(x for x in parts if x) or "no change"
+
+
+def log_revision(data, c, note, why, auto=False):
+    rev = dict(c, n=len(data["revisions"]) + 1, time=now(), note=note, why=why, count=len(data["papers"]),
+               scope=data.get("scope"), papers=snapshot(data))
+    if auto:
+        rev["auto"] = True
+    data["revisions"].append(rev)
+    data.pop("dropped", None)
+    return rev
+
+
+def rev_line(r):
+    """'Rev 2, 2026-10-17: dropped 3 reviews, added 4 measurements; the user asked for experimental Pockels coefficients'."""
+    if r["n"] == 1:
+        return "Rev 1, {}: first list, {} paper{}.".format(r["time"][:10], r["count"], "" if r["count"] == 1 else "s")
+    text = "{} (logged by the hub; Hartree didn't describe it)".format(change_text(r)) if r.get("auto") else r["note"]
+    return "Rev {}, {}: {}{}.".format(r["n"], r["time"][:10], text.rstrip("."), "; " + r["why"].rstrip(".") if r.get("why") else "")
+
+
+def rev_details(r, md=False):
+    """Which papers a revision added, dropped, moved or retagged ('Added: Zgonik 1994, Abel 2019')."""
+    name = lambda x: "{} {}".format(x.get("first") or x["id"], x.get("year") or "").strip() if x.get("first") else x["id"]
+    parts = []
+    if r.get("added"):
+        parts.append("Added: " + ", ".join(name(x) for x in r["added"]))
+    if r.get("removed"):
+        parts.append("Dropped: " + ", ".join(name(x) + (" ({})".format(x["why"]) if x.get("why") else "") for x in r["removed"]))
+    if r.get("moved"):
+        parts.append("Moved: " + ", ".join(name(x) for x in r["moved"]))
+    if r.get("retagged"):
+        parts.append("Retagged: " + ", ".join("{} ({} to {})".format(name(x), x["from"], x["to"]) for x in r["retagged"]))
+    if r.get("reworded"):
+        parts.append("Reasons reworded: {}".format(len(r["reworded"])))
+    if r.get("scope_changed") and r.get("scope"):
+        parts.append("Scope: " + r["scope"])
+    return (" · " if md else "\n    ").join(parts)
+
+
+def slugify(text):
+    words = [w for w in re.findall(r"[a-z0-9]+", URL_RE.sub(" ", text).lower()) if w not in STOP][:6]
+    return "-".join(words)[:40].strip("-") or "papers"
+
+
+def links_in(text):
+    return [u.rstrip(".,;:)]}'\"") for u in URL_RE.findall(text or "")]
+
+
+# ---------- OpenAlex ----------
+
+OA_FIELDS = ("id,doi,display_name,publication_year,cited_by_count,primary_location,is_retracted,type,"
+             "authorships,abstract_inverted_index,ids")
+
+
+def oa_abstract(inv):
+    if not inv:
+        return ""
+    words = sorted((pos, w) for w, positions in inv.items() for pos in positions)
+    return " ".join(w for _, w in words)
+
+
+def oa_record(w):
+    loc = w.get("primary_location") or {}
+    src = loc.get("source") or {}
+    pid = norm_id(w.get("doi") or "") if w.get("doi") else None
+    if (not pid or is_arxiv(pid)) and (src.get("display_name") or "").lower().startswith("arxiv"):
+        m = re.search(r"arxiv\.org/abs/([^\s?#]+)", loc.get("landing_page_url") or "")
+        pid = norm_id(m.group(1)) if m else pid
+    return {"id": pid, "title": clean(w.get("display_name")), "year": w.get("publication_year"),
+            "authors": [a["author"]["display_name"] for a in (w.get("authorships") or [])[:3] if a.get("author")],
+            "n_authors": len(w.get("authorships") or []),
+            "venue": src.get("display_name"), "venue_type": src.get("type"), "publisher": src.get("host_organization_name"),
+            "venue_core": src.get("is_core"), "type": w.get("type"), "cited_by": w.get("cited_by_count"),
+            "retracted": bool(w.get("is_retracted")), "openalex": w.get("id"),
+            "snippet": clean(oa_abstract(w.get("abstract_inverted_index")))[:300], "sources": ["OpenAlex"]}
+
+
+def oa_list(params):
+    params = dict(params, select=OA_FIELDS, mailto=MAILTO)
+    data = get_json("https://api.openalex.org/works?" + urllib.parse.urlencode(params), "openalex") or {}
+    return [oa_record(w) for w in data.get("results", [])]
+
+
+def openalex_search(query, year_from=None, kind=None, n=12, year_to=None):
+    filters = ["title_and_abstract.search:" + query.replace(",", " ")]
+    if year_from:
+        filters.append("from_publication_date:{}-01-01".format(year_from))
+    if year_to:
+        filters.append("to_publication_date:{}-12-31".format(year_to))
+    if kind in ("article", "review", "preprint"):
+        filters.append("type:" + kind)
+    results = oa_list({"filter": ",".join(filters), "sort": "relevance_score:desc", "per-page": n})
+    if len(results) < max(3, n // 2):
+        # The title/abstract filter needs every word; broaden to OpenAlex's relevance search and merge.
+        params = {"search": query, "per-page": n}
+        if len(filters) > 1:
+            params["filter"] = ",".join(filters[1:])
+        have = {r["id"] for r in results}
+        results += [r for r in oa_list(params) if r["id"] not in have][:n - len(results)]
+    return results
+
+
+def openalex_work(key, fields=OA_FIELDS):
+    """One OpenAlex work by W-id, doi:<doi> or pmid:<pmid> (single lookups are free)."""
+    return get_json("https://api.openalex.org/works/{}?{}".format(
+        urllib.parse.quote(key, safe="/():."), urllib.parse.urlencode({"select": fields, "mailto": MAILTO})), "openalex")
+
+
+def openalex_by_doi(doi):
+    w = openalex_work("doi:" + doi)
+    return oa_record(w) if w else None
+
+
+def openalex_published_version(title):
+    """A journal version of a preprint, matched on the exact (normalised) title."""
+    key = re.sub(r"[^a-z0-9]", "", title.lower())
+    for r in oa_list({"filter": "title.search:" + title.replace(",", " ")[:250], "per-page": 10}):
+        if r["id"] and not is_arxiv(r["id"]) and re.sub(r"[^a-z0-9]", "", r["title"].lower()) == key \
+                and r["venue_type"] in ("journal", "conference"):
+            return r
+    return None
+
+
+# ---------- arXiv ----------
+
+def arxiv_terms(query):
+    parts = re.findall(r'"([^"]+)"|(\S+)', query)
+    terms = []
+    for phrase, word in parts:
+        if phrase:
+            terms.append('all:"{}"'.format(phrase))
+        else:
+            w = re.sub(r"[^\w\-.+]", "", word)
+            if w and w.lower() not in STOP:
+                terms.append("all:" + w)
+    return terms
+
+
+def arxiv_entries(xml_bytes):
+    out = []
+    root = ET.fromstring(xml_bytes)
+    for e in root.findall("a:entry", ATOM):
+        raw = (e.findtext("a:id", "", ATOM) or "").strip()
+        pid = norm_id(raw.replace("http://arxiv.org/abs/", "").replace("https://arxiv.org/abs/", ""))
+        if not pid:
+            continue
+        authors = [a.findtext("a:name", "", ATOM).strip() for a in e.findall("a:author", ATOM)]
+        doi = (e.findtext("arxiv:doi", "", ATOM) or "").strip()
+        cat = e.find("arxiv:primary_category", ATOM)
+        out.append({"id": pid, "title": " ".join((e.findtext("a:title", "", ATOM) or "").split()),
+                    "year": int((e.findtext("a:published", "0000", ATOM) or "0000")[:4]),
+                    "authors": authors[:3], "n_authors": len(authors), "venue": "arXiv",
+                    "venue_type": "repository", "publisher": "arXiv (Cornell University)", "type": "preprint",
+                    "category": cat.get("term") if cat is not None else None,
+                    "journal_doi": norm_id(doi) if doi else None,
+                    "cited_by": None, "retracted": False,
+                    "snippet": " ".join((e.findtext("a:summary", "", ATOM) or "").split())[:300], "sources": ["arXiv"]})
+    return out
+
+
+def arxiv_search(query, year_from=None, n=8, year_to=None):
+    terms = arxiv_terms(query)
+    results = []
+    for keep in sorted({len(terms), min(4, len(terms)), min(3, len(terms))}, reverse=True):
+        # arXiv needs every term to match; if nothing does, retry with only the first few terms.
+        params = {"search_query": " AND ".join(terms[:keep]), "max_results": n * 2 if year_from or year_to else n,
+                  "sortBy": "relevance"}
+        body = get("https://export.arxiv.org/api/query?" + urllib.parse.urlencode(params), "arxiv")
+        results = arxiv_entries(body) if body else []
+        if results or keep == 0:
+            break
+    if year_from:
+        results = [r for r in results if (r["year"] or 0) >= year_from]
+    if year_to:
+        results = [r for r in results if (r["year"] or 9999) <= year_to]
+    return results[:n]
+
+
+def arxiv_by_id(pid):
+    body = get("https://export.arxiv.org/api/query?" + urllib.parse.urlencode({"id_list": pid[6:], "max_results": 1}),
+               "arxiv")
+    hits = arxiv_entries(body) if body else []
+    return hits[0] if hits and hits[0]["id"] == pid else None
+
+
+# ---------- Semantic Scholar ----------
+
+S2_FIELDS = "title,year,venue,externalIds,citationCount,influentialCitationCount,publicationTypes,journal,authors,abstract"
+
+
+def s2_record(p):
+    ext = p.get("externalIds") or {}
+    pid = norm_id(ext["DOI"]) if ext.get("DOI") else (norm_id("arXiv:" + ext["ArXiv"]) if ext.get("ArXiv") else None)
+    arx = norm_id("arXiv:" + ext["ArXiv"]) if ext.get("ArXiv") else None
+    authors = [a.get("name", "") for a in (p.get("authors") or [])]
+    types = p.get("publicationTypes") or []
+    return {"id": pid, "title": clean(p.get("title")), "year": p.get("year"), "authors": authors[:3],
+            "n_authors": len(authors), "venue": (p.get("journal") or {}).get("name") or p.get("venue") or None,
+            "venue_type": "journal" if "JournalArticle" in types else ("repository" if pid and is_arxiv(pid) else None),
+            "type": "review" if "Review" in types else ("preprint" if pid and is_arxiv(pid) else "article"),
+            "cited_by": p.get("citationCount"), "influential": p.get("influentialCitationCount"),
+            "retracted": False, "journal_doi": None, "arxiv": arx if arx != pid else None,
+            "snippet": clean(p.get("abstract"))[:300], "sources": ["Semantic Scholar"]}
+
+
+def s2_search(query, year_from=None, kind=None, n=10, year_to=None):
+    params = {"query": query, "limit": n, "fields": S2_FIELDS}
+    if year_from or year_to:
+        params["year"] = "{}-{}".format(year_from or "", year_to or "")
+    if kind == "review":
+        params["publicationTypes"] = "Review"
+    data = get_json("https://api.semanticscholar.org/graph/v1/paper/search?" + urllib.parse.urlencode(params), "s2") or {}
+    return [r for r in map(s2_record, data.get("data") or []) if r["id"]]
+
+
+def s2_paper(key, fields="externalIds,title"):
+    return get_json("https://api.semanticscholar.org/graph/v1/paper/{}?fields={}".format(
+        urllib.parse.quote(key, safe=":/."), fields), "s2")
+
+
+def s2_similar(pid, n=10):
+    key = ("ARXIV:" + pid[6:]) if is_arxiv(pid) else "DOI:" + pid
+    data = get_json("https://api.semanticscholar.org/recommendations/v1/papers/forpaper/{}?{}".format(
+        urllib.parse.quote(key, safe=":/."), urllib.parse.urlencode({"limit": n, "fields": S2_FIELDS})), "s2") or {}
+    return [r for r in map(s2_record, data.get("recommendedPapers") or []) if r["id"]]
+
+
+# ---------- Crossref ----------
+
+CR_KIND = {"journal-article": ("Journal article", True), "proceedings-article": ("Conference paper", True),
+           "book-chapter": ("Book chapter", None), "book": ("Book", None), "monograph": ("Book", None),
+           "posted-content": ("Preprint (not peer reviewed)", False), "dissertation": ("Thesis", None),
+           "report": ("Report", None), "dataset": ("Dataset", None), "reference-entry": ("Reference entry", None)}
+
+
+def crossref(doi):
+    data = get_json("https://api.crossref.org/works/{}?mailto={}".format(urllib.parse.quote(doi, safe="/()."), MAILTO),
+                    "crossref")
+    if not data or data.get("status") != "ok":
+        return None
+    m = data["message"]
+    date = (m.get("published") or m.get("issued") or {}).get("date-parts", [[None]])[0]
+    authors = ["{} {}".format(a.get("given", ""), a.get("family", "")).strip() or a.get("name", "")
+               for a in m.get("author", [])]
+    notices = [{"type": u.get("type"), "doi": u.get("DOI"), "date": (u.get("updated") or {}).get("date-time", "")[:10]}
+               for u in m.get("updated-by", []) + m.get("update-to", [])]
+    kind, peer = CR_KIND.get(m.get("type"), (m.get("type") or "Other", None))
+    return {"title": clean((m.get("title") or [""])[0]), "authors": authors, "year": date[0] if date else None,
+            "venue": clean((m.get("container-title") or [""])[0]) or None, "publisher": m.get("publisher"),
+            "cr_type": m.get("type"), "kind": kind, "peer_reviewed": peer,
+            "cited_by": m.get("is-referenced-by-count"), "notices": notices,
+            "retracted": any(n["type"] in ("retraction", "withdrawal", "removal") for n in notices)}
+
+
+def doi_fields(doi, cr):
+    """What a list entry records for a DOI: Crossref metadata, plus OpenAlex's retraction flag and venue data."""
+    oa = openalex_by_doi(doi)
+    rec = {"title": cr["title"], "authors": cr["authors"][:3], "n_authors": len(cr["authors"]),
+           "year": cr["year"], "venue": cr["venue"], "publisher": cr["publisher"], "kind": cr["kind"],
+           "peer_reviewed": cr["peer_reviewed"], "cited_by": cr["cited_by"], "cited_by_source": "Crossref",
+           "retracted": cr["retracted"] or bool(oa and oa["retracted"]), "notices": cr["notices"]}
+    if oa:
+        rec.update({"cited_by_openalex": oa["cited_by"], "venue_core": oa["venue_core"]})
+        if oa["type"] == "review" and cr["cr_type"] == "journal-article":
+            rec["kind"] = "Review article"
+        if oa["type"] == "preprint" or (oa["venue_type"] == "repository" and cr["cr_type"] == "posted-content"):
+            rec["peer_reviewed"] = False
+    return rec
+
+
+def verify(pid):
+    """Authoritative record for a DOI or arXiv id, or None if it doesn't exist."""
+    if os.environ.get("RCC_LIT_VERIFY_FILE"):          # a test hub: canned records instead of Crossref and arXiv
+        return json.load(open(os.environ["RCC_LIT_VERIFY_FILE"])).get(pid)
+    if is_arxiv(pid):
+        a = arxiv_by_id(pid)
+        if not a:
+            return None
+        pub = crossref(a["journal_doi"]) if a.get("journal_doi") else None
+        if pub and pub["peer_reviewed"]:           # arXiv lists the journal version: that's the paper
+            return dict(doi_fields(a["journal_doi"], pub), id=a["journal_doi"], preprint=pid)
+        return {"id": pid, "title": a["title"], "authors": a["authors"], "n_authors": a["n_authors"], "year": a["year"],
+                "venue": "arXiv" + (" ({})".format(a["category"]) if a.get("category") else ""),
+                "kind": "Preprint (not peer reviewed)", "peer_reviewed": False, "preprint": pid,
+                "cited_by": None, "cited_by_source": None, "retracted": False, "notices": []}
+    cr = crossref(pid)
+    return dict(doi_fields(pid, cr), id=pid) if cr else None
+
+
+# ---------- output ----------
+
+def merge(results):
+    seen, shown = {}, []
+    for r in results:
+        keys = {k for k in (r["id"], r.get("journal_doi"), r.get("arxiv")) if k}
+        if not keys:
+            continue
+        dup = next((seen[k] for k in keys if k in seen), None)
+        if dup:
+            for s in r["sources"]:
+                if s not in dup["sources"]:
+                    dup["sources"].append(s)
+            for k in ("cited_by", "snippet", "venue"):
+                if not dup.get(k) and r.get(k):
+                    dup[k] = r[k]
+            for k in keys:
+                seen[k] = dup
+            continue
+        for k in keys:
+            seen[k] = r
+        shown.append(r)
+    return shown
+
+
+def print_table(shown, data):
+    listed = {p["id"] for p in data["papers"]} | {p.get("preprint") for p in data["papers"]}
+    seeds = {s.get("id") for s in data["seeds"]} | {s.get("preprint") for s in data["seeds"]}
+    for i, r in enumerate(shown, 1):
+        flags = []
+        if r["retracted"]:
+            flags.append("RETRACTED")
+        if r["id"] in seeds:
+            flags.append(f"{site_config.OWNER}'s seed")
+        elif r["id"] in listed:
+            flags.append("already in list")
+        if r.get("journal_doi"):
+            flags.append("published as " + r["journal_doi"])
+        if r.get("venue_type") == "journal" and r.get("venue_core") is False:
+            flags.append("venue not in the CWTS core list")
+        cites = "cited {}".format(r["cited_by"]) if r["cited_by"] is not None else "citations n/a"
+        who = ", ".join(r["authors"]) + (" et al." if r["n_authors"] > 3 else "")
+        print("{:2d}. {} · {} · {} · {} ({}) · {} · via {}{}".format(
+            i, r["id"], r["year"], cites, r["venue"] or "?", r["type"] or "?", who, "+".join(r["sources"]),
+            "  [" + "; ".join(flags) + "]" if flags else ""))
+        print("    {}".format(r["title"]))
+        if r["snippet"]:
+            print("    {}…".format(r["snippet"][:300]))
+
+
+def record_search(d, data, entry, shown):
+    n = len(data["searches"]) + 1
+    json.dump(dict(entry, time=time.strftime("%Y-%m-%dT%H:%M:%S"), results=shown),
+              open(os.path.join(d, "searches", "{:02d}.json".format(n)), "w"), indent=1, ensure_ascii=False)
+    data["searches"].append(dict(entry, hits=len(shown)))
+    save(d, data)
+    return n
+
+
+def run_search(d, data, query, year_from=None, kind=None, n=12, source="all", year_to=None):
+    results, down, searched = [], [], []
+    plan = [("openalex", lambda: openalex_search(query, year_from, kind, n, year_to)),
+            ("s2", lambda: s2_search(query, year_from, kind, max(5, n // 2), year_to))]
+    if kind in (None, "preprint"):
+        plan.append(("arxiv", lambda: arxiv_search(query, year_from, max(4, n // 2), year_to)))
+    for name, fn in plan:
+        if source not in ("all", name):
+            continue
+        try:
+            results += fn()
+            searched.append(SOURCE_NAMES[name])
+        except (urllib.error.URLError, TimeoutError, ValueError, ET.ParseError) as exc:
+            down.append("{} ({})".format(SOURCE_NAMES[name], describe(exc)))
+    if down and not results:
+        sys.exit("No results: {} unavailable. Wait a minute and try again.".format(" and ".join(down)))
+    shown = merge(results)
+    num = record_search(d, data, {"query": query, "from": year_from, "until": year_to, "type": kind, "source": source,
+                                  "searched": " + ".join(searched)}, shown)
+    print("Search {} · {} results for: {}".format(num, len(shown), query))
+    if down:
+        print("(Unavailable right now, so not searched: {}.)".format("; ".join(down)))
+    print_table(shown, data)
+
+
+# ---------- links: resolving what the user pasted ----------
+
+META_NAMES = ("citation_doi", "dc.identifier", "dc.identifier.doi", "prism.doi", "bepress_citation_doi",
+              "citation_arxiv_id")
+
+
+def page_ids(url):
+    """Identifiers from a web page's citation meta tags only (first ~200 KB); page text is never kept or shown."""
+    body = get(url, "web", tries=2, limit=200000, accept="text/html,application/xhtml+xml")
+    if not body:
+        return []
+    head = body.decode("utf-8", "replace")
+    found = []
+    for tag in re.findall(r"<meta\b[^>]*>", head, re.I):
+        name = re.search(r"\b(?:name|property)\s*=\s*[\"']([^\"']+)[\"']", tag, re.I)
+        content = re.search(r"\bcontent\s*=\s*[\"']([^\"']+)[\"']", tag, re.I)
+        if not (name and content) or name.group(1).lower() not in META_NAMES:
+            continue
+        value = html.unescape(content.group(1)).strip()
+        pid = norm_id(("arXiv:" + value) if name.group(1).lower() == "citation_arxiv_id" else value)
+        if not pid:
+            m = DOI_RE.search(value)
+            pid = norm_id(m.group(0)) if m else None
+        if pid and pid not in found:
+            found.append(pid)
+    return found
+
+
+def doi_candidates(url):
+    """DOIs embedded in a URL, longest first, trimming viewer suffixes (/full, /pdf, .pdf, /abstract...)."""
+    m = DOI_RE.search(urllib.parse.unquote(url))
+    if not m:
+        return []
+    doi = re.sub(r"(/(full|abstract|pdf|epdf|fulltext|meta|html|summary|references|figures))+/?$|\.pdf$", "",
+                 m.group(0).rstrip("/"), flags=re.I)
+    out = [doi]
+    while doi.count("/") > 1:                    # e.g. .../10.1103/PhysRevB.84.115122/fulltext-extra
+        doi = doi.rsplit("/", 1)[0]
+        out.append(doi)
+    return out
+
+
+def identify(url):
+    """(kind, value, how): ("paper", id, how) | ("query", q, how) | (None, None, why)."""
+    u = urllib.parse.urlparse(url.strip())
+    host, path = u.netloc.lower(), urllib.parse.unquote(u.path)
+    qs = urllib.parse.parse_qs(u.query)
+    if "scholar.google." in host:
+        q = (qs.get("q") or qs.get("as_q") or [""])[0].strip()
+        return ("query", q, "Google Scholar search (run here as a search; Scholar isn't scraped)") if q else \
+            (None, None, "a Google Scholar link without a search query")
+    if host.endswith("arxiv.org"):
+        m = re.search(r"/(?:abs|pdf|html)/(.+?)(?:\.pdf)?$", path)
+        pid = norm_id("arXiv:" + m.group(1)) if m else None
+        return ("paper", pid, "arXiv link") if pid else (None, None, "an arXiv page that isn't a paper")
+    if host in ("doi.org", "dx.doi.org", "www.doi.org"):
+        pid = norm_id(path.lstrip("/"))
+        return ("paper", pid, "DOI link") if pid else (None, None, "a doi.org link without a DOI")
+    if host.endswith("openalex.org"):
+        m = re.search(r"(W\d+)", path + " " + u.query)
+        if not m:
+            return None, None, "an OpenAlex link that isn't a work"
+        w = openalex_work(m.group(1), "doi")
+        if not w:
+            return None, None, "OpenAlex has no work " + m.group(1)
+        pid = norm_id(w["doi"]) if w.get("doi") else None
+        return ("paper", pid, "OpenAlex work " + m.group(1)) if pid else (None, None, "OpenAlex work {} has no DOI".format(m.group(1)))
+    if host.endswith("semanticscholar.org"):
+        m = re.search(r"/paper/(?:.*/)?([0-9a-f]{40})", path)
+        if m:
+            p = s2_paper(m.group(1))
+            r = s2_record(p) if p else None
+            if r and r["id"]:
+                return "paper", r["id"], "Semantic Scholar paper"
+        return None, None, "a Semantic Scholar link without a DOI or arXiv id"
+    if "pubmed" in host or ("ncbi.nlm.nih.gov" in host and "pubmed" in path):
+        m = re.search(r"/(\d{5,9})", path)
+        if m:
+            w = openalex_work("pmid:" + m.group(1), "doi")
+            pid = norm_id(w["doi"]) if w and w.get("doi") else None
+            if pid:
+                return "paper", pid, "PubMed " + m.group(1)
+        return None, None, "a PubMed link without a DOI"
+    if host.endswith("nature.com"):
+        m = re.search(r"/articles/([a-z0-9][\w.\-]+)", path, re.I)
+        if m and crossref("10.1038/" + m.group(1).lower()):
+            return "paper", "10.1038/" + m.group(1).lower(), "Nature article link"
+    for doi in doi_candidates(url):
+        if crossref(doi.lower()):
+            return "paper", doi.lower(), "DOI in the link"
+    try:
+        ids = page_ids(url)
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        return None, None, "the page couldn't be opened ({}); paste the paper's DOI instead".format(describe(exc))
+    if ids:
+        return "paper", ids[0], "the page's citation metadata"
+    return None, None, "no DOI or arXiv id in the link or the page's citation metadata"
+
+
+def resolve_one(d, data, url):
+    kind, value, how = identify(url)
+    if kind == "query":
+        data["seeds"].append({"url": url, "query": value, "how": how})
+        save(d, data)
+        print("Seed: {} → search for {!r}".format(how, value))
+        run_search(d, load(d), value)
+        return
+    rec = verify(value) if kind == "paper" else None
+    if not rec:
+        why = how if kind is None else "{} gave {}, which Crossref/arXiv don't know".format(how, value)
+        data["seeds"].append({"url": url, "unresolved": True, "how": why})
+        save(d, data)
+        print("Couldn't identify a paper at {}: {}.".format(url, why))
+        return
+    if any(rec["id"] == s.get("id") for s in data["seeds"]):
+        print("Already a seed: {} ({}).".format(rec["id"], rec["title"][:70]))
+        return
+    data["seeds"].append(dict(rec, url=url, how=how, checked=time.strftime("%Y-%m-%d")))
+    save(d, data)
+    print("Seed {}: {} · {} · {} · {} · cited {}{}".format(
+        len(data["seeds"]), rec["id"], rec["year"], rec["venue"], "peer reviewed" if rec["peer_reviewed"] else rec["kind"],
+        rec["cited_by"], "  [RETRACTED]" if rec["retracted"] else ""))
+    print("    {}  (from {})".format(rec["title"], how))
+
+
+# ---------- commands ----------
+
+def cmd_new(args):
+    os.makedirs(BASE, exist_ok=True)
+    nums = [int(os.path.basename(p)[1:4]) for p in glob.glob(os.path.join(BASE, "L[0-9][0-9][0-9]-*"))]
+    try:                                       # the highest number of a list the user deleted: never reused
+        nums.append(int(open(os.path.join(BASE, "last-number.txt")).read().strip()))
+    except (OSError, ValueError):
+        pass
+    lid = "L{:03d}-{}".format(max(nums, default=0) + 1, slugify(args.prompt))
+    d = os.path.join(BASE, lid)
+    os.makedirs(os.path.join(d, "searches"))
+    links = links_in(args.prompt)
+    text = args.prompt.strip() + "\n"
+    if links:
+        text += "\n## Links given (seeds)\n\n" + "".join("- {}\n".format(u) for u in links)
+    open(os.path.join(d, "PROMPT.md"), "w").write(text)
+    save(d, {"id": lid, "prompt": args.prompt.strip(), "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+             "status": "clarifying" if args.clarify else "searching",   # clarifying: Hartree asks the user first
+             "by": "Hartree (literature researcher)", "strategy": "",
+             "project": os.environ.get("RCC_PROJECT") or None,
+             "order": os.environ.get("RCC_ORDER") or None,        # a work order from Fock (hub/questions.py)
+             "question": os.environ.get("RCC_QUESTION") or None,  # and its question note, hub/lab/questions/<slug>.md
+             "links": links, "seeds": [], "searches": [], "papers": []})
+    print(lid)
+
+
+def cmd_seeds(args):
+    d = list_dir(args.list)
+    data = load(d)
+    done = {s["url"] for s in data["seeds"]}
+    todo = [u for u in data["links"] if u not in done]
+    if not todo:
+        print("No links to resolve." if not data["links"] else "All {} links are resolved.".format(len(data["links"])))
+    for url in todo:
+        resolve_one(d, load(d), url)
+
+
+def cmd_resolve(args):
+    d = list_dir(args.list)
+    resolve_one(d, load(d), args.url)
+
+
+def cmd_search(args):
+    d = list_dir(args.list)
+    data = load(d)
+    started(d, data)
+    run_search(d, data, args.query, args.year_from, args.type, args.n, args.source, args.year_to)
+
+
+def cmd_related(args):
+    d = list_dir(args.list)
+    data = load(d)
+    started(d, data)
+    pid = norm_id(args.id)
+    if not pid:
+        sys.exit("Not a DOI or arXiv id: {!r}.".format(args.id))
+    mode = "refs" if args.refs else "cited-by" if args.cited_by else "similar"
+    fields = "id,doi,referenced_works,related_works"
+    w = openalex_work(("doi:10.48550/arxiv." + pid[6:]) if is_arxiv(pid) else "doi:" + pid, fields)
+    if not w and is_arxiv(pid):
+        a = arxiv_by_id(pid)
+        if a and a.get("journal_doi"):
+            w = openalex_work("doi:" + a["journal_doi"], fields)
+    results, down = [], []
+    if mode == "cited-by":
+        if not w:
+            sys.exit("OpenAlex doesn't have {}, so its citing papers can't be listed.".format(pid))
+        results = oa_list({"filter": "cites:" + w["id"].rsplit("/", 1)[-1], "sort": "cited_by_count:desc",
+                           "per-page": args.n})
+    else:
+        ids = [i.rsplit("/", 1)[-1] for i in ((w or {}).get("referenced_works" if mode == "refs" else "related_works") or [])]
+        if ids:
+            results = oa_list({"filter": "openalex_id:" + "|".join(ids[:50]), "sort": "cited_by_count:desc",
+                               "per-page": 50})[:args.n]
+        elif mode == "refs":
+            sys.exit("OpenAlex has no reference list for {}.".format(pid))
+        if mode == "similar":
+            try:
+                results += s2_similar(pid, max(5, args.n // 2))
+            except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+                down.append("Semantic Scholar ({})".format(describe(exc)))
+    shown = [r for r in merge(results) if r["id"] != pid]
+    label = {"refs": "papers it cites", "cited-by": "papers citing it", "similar": "similar papers"}[mode]
+    num = record_search(d, data, {"query": "{} of {}".format(label, pid), "related": pid, "mode": mode,
+                                  "source": "related"}, shown)
+    print("Search {} · {} {} ({}){}".format(num, len(shown), label, pid,
+                                              ", most cited first" if mode != "similar" else ""))
+    if down:
+        print("(Unavailable right now, so not searched: {}.)".format("; ".join(down)))
+    print_table(shown, load(d))
+
+
+FINDING = re.compile(r"\d+(\.\d+)?\s*(eV|meV|%|K\b|GPa|Å|nm|cm-1|cm\^-1)", re.I)
+
+
+def check_why(text):
+    why = " ".join(text.split())
+    if len(why) < 25:
+        sys.exit(f"Say specifically why this paper fits {site_config.OWNER}'s request (one or two sentences).")
+    if len(why) > 420:
+        sys.exit("Keep the reason to one or two sentences (under ~400 characters).")
+    if FINDING.search(why):
+        sys.exit("The reason quotes a result ({}). Say why the paper is relevant, not what it found; "
+                 f"{site_config.OWNER} reads the papers.".format(FINDING.search(why).group(0)))
+    return why
+
+
+def cmd_add(args):
+    d = list_dir(args.list)
+    data = load(d, edit=True)
+    pid = norm_id(args.id)
+    if not pid:
+        sys.exit("Not a DOI or arXiv id: {!r}. Use the ids exactly as hub/lit prints them.".format(args.id))
+    why = check_why(args.why)
+    for s in data["seeds"]:
+        if pid in (s.get("id"), s.get("preprint")):
+            sys.exit("{} is one of {owner}'s seeds; it's listed under 'You gave', not as a suggestion.".format(pid, owner=site_config.OWNER))
+    for p in data["papers"]:
+        if pid in (p["id"], p.get("published_doi"), p.get("preprint")):
+            sys.exit("Already in the list: {} ({}).".format(p["id"], p["title"][:70]))
+    rec = verify(pid)
+    if not rec:
+        sys.exit("{} has no record of {}; not added. (Use ids from hub/lit output; never type one from memory.)"
+                 .format("arXiv" if is_arxiv(pid) else "Crossref", pid))
+    if rec["id"] != pid:
+        print("arXiv lists the journal version {}; adding that, with the preprint linked.".format(rec["id"]))
+        if any(rec["id"] in (p.get("id"), p.get("published_doi")) for p in data["papers"] + data["seeds"]):
+            sys.exit("Already in the list or a seed: {}.".format(rec["id"]))
+    elif is_arxiv(pid) and not os.environ.get("RCC_LIT_VERIFY_FILE"):
+        o = openalex_published_version(rec["title"])
+        if o:                              # same title in a journal: likely, not certain, the published version
+            rec.update({"published_doi": o["id"], "published_venue": o["venue"], "published_year": o["year"],
+                        "published_match": "same title in OpenAlex; check it's the same work"})
+    if rec["retracted"] and not args.allow_retracted:
+        sys.exit("{} has been RETRACTED ({}). Not added. Only include it with --allow-retracted if the retraction "
+                 f"itself matters to {site_config.OWNER}'s request, and say so in the reason.".format(
+                     rec["id"], ", ".join("{} {}".format(n["type"], n["doi"]) for n in rec["notices"]) or "OpenAlex"))
+    rec.update({"why": why, "tag": args.tag, "added": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "checked": time.strftime("%Y-%m-%d")})
+    ids = {rec["id"], rec.get("published_doi"), rec.get("preprint")} - {None}
+    rec["also_in"] = sorted(os.path.basename(o)[:4] for o in glob.glob(os.path.join(BASE, "L[0-9][0-9][0-9]-*"))
+                            if os.path.realpath(o) != os.path.realpath(d) and any(
+                                ids & {q.get("id"), q.get("published_doi"), q.get("preprint")} for q in load(o).get("papers", [])))
+    if rec["also_in"]:
+        print("Note: already in {}, which {owner} has. Keep it only if it matters for this request, and say why.".format(
+            ", ".join(rec["also_in"]), owner=site_config.OWNER))
+    data["papers"].append(rec)
+    if data.get("status") == "clarifying":
+        data["status"] = "searching"
+    save(d, data)
+    badge = "peer reviewed" if rec["peer_reviewed"] else ("preprint" if rec["peer_reviewed"] is False else rec["kind"])
+    print("Added #{}: {} · {} · {} · {} · cited {}{}{}".format(
+        len(data["papers"]), rec["id"], rec["year"], rec["venue"], badge, rec["cited_by"],
+        " · preprint " + rec["preprint"] if rec.get("preprint") and rec["id"] != rec["preprint"] else "",
+        " · possible journal version {} ({})".format(rec["published_doi"], rec["published_venue"]) if rec.get("published_doi") else ""))
+    print("    " + rec["title"])
+
+
+def cmd_remove(args):
+    d = list_dir(args.list)
+    data = load(d, edit=True)
+    pid = norm_id(args.id) or args.id
+    keep = [p for p in data["papers"] if pid not in (p["id"], p.get("published_doi"), p.get("preprint"))]
+    if len(keep) == len(data["papers"]):
+        sys.exit("{} isn't in the list.".format(pid))
+    why = " ".join((args.why or "").split())[:200] or None
+    for p in data["papers"]:                           # kept for the change log, so it can say what went
+        if p not in keep:
+            data.setdefault("dropped", {})[p["id"]] = dict(ref(p), why=why)
+    data["papers"] = keep
+    save(d, data)
+    print("Removed {}; {} papers left.".format(pid, len(keep)))
+
+
+def cmd_move(args):
+    d = list_dir(args.list)
+    data = load(d, edit=True)
+    p = find(data, args.id)
+    group = [x for x in data["papers"] if x["tag"] == p["tag"] and x is not p]
+    n = max(1, min(args.n, len(group) + 1))
+    group.insert(n - 1, p)
+    data["papers"] = [x for tag in TAGS for x in (group if tag == p["tag"] else [y for y in data["papers"] if y["tag"] == tag])]
+    save(d, data)
+    print("Moved {} to {} of {} in {}.".format(p["id"], n, len(group), TAG_TITLES[p["tag"]]))
+
+
+def cmd_edit(args):
+    d = list_dir(args.list)
+    data = load(d, edit=True)
+    p = find(data, args.id)
+    if not (args.why or args.tag):
+        sys.exit('Say what to change: --why "<new reason>", --tag <tag>, or both.')
+    if args.why:
+        p["why"] = check_why(args.why)
+    if args.tag:
+        p["tag"] = args.tag
+    save(d, data)
+    print("Updated {}: {}.".format(p["id"], ", ".join(x for x in ("reason" if args.why else "", "tag " + args.tag if args.tag else "") if x)))
+
+
+def cmd_scope(args):
+    d = list_dir(args.list)
+    data = load(d, edit=True)
+    text = " ".join(args.text.split())
+    if not 10 <= len(text) <= 600:
+        sys.exit("Say what the list covers now in one or two sentences (under 600 characters).")
+    data["scope"] = text
+    save(d, data)
+    print(f"Scope noted; the list shows it under {site_config.OWNER}'s request.")
+
+
+def cmd_assume(args):
+    d = list_dir(args.list)
+    data = load(d)
+    if args.clear:
+        data["assumptions"] = []
+        save(d, data)
+        print("Assumptions cleared.")
+        return
+    text = " ".join((args.text or "").split()).rstrip(".")
+    if not 5 <= len(text) <= 300:
+        sys.exit("One assumption, in a short sentence (under 300 characters).")
+    items = data.setdefault("assumptions", [])
+    if len(items) >= 6:
+        sys.exit(f"Six assumptions already; that many means asking {site_config.OWNER}.")
+    items.append(text)
+    save(d, data)
+    print("Assumption {} noted; the list shows it.".format(len(items)))
+
+
+def cmd_revise(args):
+    d = list_dir(args.list)
+    data = load(d, edit=True)
+    if data.get("status") != "ready":
+        sys.exit("The list isn't finished yet, so there is nothing to revise: add the papers, then render.")
+    c = changes(data)
+    if not c:
+        sys.exit("Nothing changed since rev {}: no paper added, dropped, moved, retagged or reworded, and the same scope."
+                 .format(len(data["revisions"])))
+    note, why = " ".join(args.note.split()), " ".join(args.why.split())
+    if not 5 <= len(note) <= 300 or not 5 <= len(why) <= 300:
+        sys.exit(f'Both short: what changed ("dropped 3 reviews, added 4 measurements") and why ("{site_config.OWNER} asked for '
+                 'experimental Pockels coefficients"), each under 300 characters.')
+    rev = log_revision(data, c, note, why)
+    save(d, data)
+    print("Logged rev {} ({}). Now run hub/lit render.".format(rev["n"], change_text(c)))
+
+
+def cmd_log(args):
+    d = list_dir(args.list)
+    data = load(d)
+    revs = data.get("revisions") or []
+    if not revs:
+        print("No revisions: the list is {} (rev 1 is logged when it's first rendered or changed).".format(data.get("status")))
+    for r in revs:
+        print(rev_line(r))
+        if rev_details(r):
+            print("    " + rev_details(r))
+    c = changes(data)
+    if c:
+        print("Not logged yet: {}.".format(change_text(c)))
+
+
+def cmd_title(args):
+    d = list_dir(args.list)
+    data = load(d)
+    title = " ".join(args.text.split()).strip(" .")
+    if not 2 <= len(title.split()) <= 10 or len(title) > 70:
+        sys.exit("Give the list a short title: 3 to 8 words, under 70 characters.")
+    data["title"] = title
+    save(d, data)
+    print("Titled: {}".format(title))
+
+
+def cmd_strategy(args):
+    d = list_dir(args.list)
+    data = load(d)
+    data["strategy"] = " ".join(args.text.split())[:800]
+    save(d, data)
+    print("Strategy noted.")
+
+
+def rendered_order(papers):
+    """Papers as the list shows them: by section (Start here first), then in their order within it."""
+    return [p for tag in TAGS for p in papers if p["tag"] == tag]
+
+
+def library_papers():
+    """The lab's library (hub/library.py), by lower-case id: {id: record}. Empty if it can't be read."""
+    try:
+        import library                                 # hub/library.py: papers the user keeps, their PDFs and notes
+        return {str(r.get("id") or "").lower(): r for r in library.load().values()}
+    except Exception:
+        return {}
+
+
+def kept_line(r):
+    bits = ["PDF " + r["pdf"]] if r.get("pdf") and os.path.isfile(os.path.join(HERE, r["pdf"])) else ["no PDF"]
+    if r.get("note") and r.get("note_status") == "written" and os.path.isfile(os.path.join(HERE, r["note"])):
+        bits.append("your note " + r["note"])
+    return " · ".join(bits)
+
+
+def cmd_library(args):
+    """The lab's library, newest first: what Hartree may Read besides attached images."""
+    rows = []
+    for r in sorted(library_papers().values(), key=lambda r: r.get("added") or "", reverse=True):
+        authors = r.get("authors") if isinstance(r.get("authors"), list) else []
+        who = (authors[0].split()[-1] + (" et al." if len(authors) > 1 else "")) if authors else ""
+        rows.append("- {} · {} {} · {}\n  {}".format(r.get("id"), who, r.get("year") or "", r.get("title") or "", kept_line(r)))
+    print("\n".join(rows) if rows else "The library is empty.")
+
+
+PDF_PER_DAY = 10
+PDF_LOG = os.path.join(BASE, ".pdf-fetches")             # one line per download: time and id
+PDF_UA = "ResearchControlCenter/1.0"                     # publishers' sites get no contact address
+
+
+def pdf_candidates(rec):
+    """Open-access PDF links for a verified paper, best first: (url, what it is)."""
+    out = []
+    if is_arxiv(rec["id"]):
+        out.append(("https://arxiv.org/pdf/" + rec["id"][6:], "arXiv preprint"))
+    else:
+        w = openalex_work("doi:" + rec["id"], fields="id,open_access,best_oa_location,locations") or {}
+        locs = ([w.get("best_oa_location")] if w.get("best_oa_location") else []) + (w.get("locations") or [])
+        for loc in locs:
+            if not loc or not loc.get("is_oa") or not loc.get("pdf_url"):
+                continue
+            src = ((loc.get("source") or {}).get("display_name") or "").strip()
+            kind = {"publishedVersion": "published version", "acceptedVersion": "accepted manuscript",
+                    "submittedVersion": "preprint"}.get(loc.get("version"), "open-access copy")
+            out.append((loc["pdf_url"], kind + (" from " + src if src else "")))
+        if rec.get("preprint") and is_arxiv(rec["preprint"]):
+            out.append(("https://arxiv.org/pdf/" + rec["preprint"][6:], "arXiv preprint " + rec["preprint"]))
+    seen, uniq = set(), []
+    for url, what in out:
+        if url not in seen:
+            seen.add(url)
+            uniq.append((url, what))
+    return uniq
+
+
+def download_pdf(url, limit):
+    """The PDF at url, or None (not a PDF, too big, blocked or gone)."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": PDF_UA, "Accept": "application/pdf"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read(limit + 1)
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return None
+    return data if data.startswith(b"%PDF-") and len(data) <= limit else None
+
+
+def cmd_pdf(args):
+    import library
+    pid = norm_id(args.id)
+    if not pid:
+        sys.exit("Not a DOI or arXiv id: {}".format(args.id))
+    kept = library_papers().get(pid.lower())
+    if kept and kept.get("pdf") and os.path.isfile(os.path.join(HERE, kept["pdf"])):
+        print("Already in the library: " + kept_line(kept))
+        return
+    try:
+        recent = [l for l in open(PDF_LOG).read().splitlines() if time.time() - float(l.split()[0]) < 86400]
+    except (OSError, ValueError, IndexError):
+        recent = []
+    if len(recent) >= PDF_PER_DAY:
+        sys.exit("You've fetched {} PDFs in the last 24 hours, the most a day. Ask {owner}, or use what's in the library."
+                 .format(len(recent), owner=site_config.OWNER))
+    rec = verify(pid)
+    if not rec:
+        sys.exit("{} has no record of {}.".format("arXiv" if is_arxiv(pid) else "Crossref", pid))
+    tried = []
+    for url, what in pdf_candidates(rec):
+        data = download_pdf(url, library.MAX_PDF)
+        if not data:
+            tried.append(urllib.parse.urlparse(url).netloc)
+            continue
+        lid = os.path.basename(list_dir(args.list)) if args.list else None
+        meta = {k: rec.get(k) for k in library.FIELDS}
+        meta.update({"pid": library.pid_of(rec["id"]), "id": rec["id"], "lists": [lid] if lid else []})
+        stored = library._store(meta, list_project(args) if lid else None, by="Hartree")
+        library.attach_pdf(stored["pid"], data, by="Hartree", source="{} ({})".format(url, what), queue_note=False)
+        with open(PDF_LOG, "a") as f:
+            f.write("{} {}\n".format(time.time(), rec["id"]))
+        print("Saved {} ({:.1f} MB): the {}. Read it with Read and its pages parameter.".format(
+            "hub/library/papers/{}.pdf".format(stored["pid"]), len(data) / 1048576, what))
+        if what.startswith(("arXiv preprint", "preprint", "accepted")) and not is_arxiv(rec["id"]):
+            print("It isn't the journal's typeset version: page numbers and wording can differ from the published paper.")
+        return
+    print("No open-access PDF of {} could be fetched{}. Its page: {}. {owner} can add the PDF to the library.".format(
+        rec["id"], " (tried {})".format(", ".join(tried)) if tried else " (none is listed as open access)", link(rec["id"]), owner=site_config.OWNER))
+
+
+def cmd_show(args):
+    d = list_dir(args.list)
+    data = load(d)
+    held = library_papers()
+    revs = data.get("revisions") or []
+    print("{} · {} · {} papers · {} seeds · {} searches{} · prompt: {}".format(
+        data["id"], data.get("status"), len(data["papers"]), len(data["seeds"]), len(data["searches"]),
+        " · rev {}".format(len(revs)) if revs else "", data["prompt"][:200]))
+    if data.get("scope"):
+        print("scope now: " + data["scope"])
+    for a in data.get("assumptions") or []:
+        print("assumed: " + a)
+    for s in data["seeds"]:
+        print(" seed: {} {}".format(s.get("id") or s.get("query") or "(unresolved)", (s.get("title") or s["url"])[:90]))
+    for i, p in enumerate(rendered_order(data["papers"]), 1):
+        print("{:2d}. [{}] {} · {} · {} · cited {}".format(i, p["tag"], p["id"], p["year"], p["venue"], p["cited_by"]))
+        print("    {}\n    why: {}".format(p["title"], p["why"]))
+        kept = held.get(str(p["id"]).lower())
+        if kept:
+            print("    in the lab's library: " + kept_line(kept))
+    c = changes(data)
+    if c:
+        print("Changed since rev {}, not logged yet: {}.".format(len(revs), change_text(c)))
+
+
+def cite_line(p):
+    who = ", ".join(p["authors"][:3]) + (" et al." if p.get("n_authors", 0) > 3 else "")
+    badge = "Peer reviewed · " + p["kind"] if p["peer_reviewed"] else p["kind"]
+    parts = [who, "*{}*".format(p["venue"]) if p["venue"] else None, str(p["year"] or ""), badge]
+    if p.get("preprint") and p["id"] != p["preprint"]:
+        parts.append("preprint: [{}]({})".format(p["preprint"], link(p["preprint"])))
+    if p.get("published_doi"):
+        parts.append("possible journal version (same title): [{}]({}) in *{}*".format(
+            p["published_doi"], link(p["published_doi"]), p.get("published_venue") or "?"))
+    if p["cited_by"] is not None:
+        parts.append("cited by {} ({}, {})".format(p["cited_by"], p["cited_by_source"], p["checked"]))
+    return " · ".join(x for x in parts if x)
+
+
+def title_link(p):
+    return "[{}]({})".format(p["title"].replace("[", "(").replace("]", ")"), link(p["id"]))
+
+
+def entry_md(n, p, new=False):
+    lines = ["**{}. {}**{}".format(n, title_link(p), " · _new in this revision_" if new else ""), cite_line(p)]
+    if p.get("retracted"):
+        lines.append("⚠️ **Retracted**: " + ", ".join("{} {}".format(x["type"], x["doi"]) for x in p["notices"]))
+    elif p.get("notices"):
+        lines.append("Notices: " + ", ".join("{} [{}]({})".format(x["type"], x["doi"], link(x["doi"].lower()))
+                                            for x in p["notices"] if x.get("doi")))
+    lines.append("**Why suggested:** " + p["why"])
+    if p.get("also_in"):
+        lines.append("_Also in {}._".format(", ".join(p["also_in"])))
+    return "  \n".join(lines)
+
+
+def seed_md(s):
+    if s.get("query"):
+        return "- Search: `{}` ({}, [link]({}))".format(s["query"], s["how"], s["url"])
+    if s.get("unresolved"):
+        return "- <{}>: couldn't identify a paper here ({}).".format(s["url"], s["how"])
+    return "- {}  \n  {}{}".format(title_link(s), cite_line(s), "  \n  ⚠️ **Retracted**" if s.get("retracted") else "")
+
+
+def cmd_suggest(args):
+    """One idea for the lab master from a paper on this list (a method, benchmark or value), at most 3."""
+    d = list_dir(args.list)
+    data = load(d)
+    items = data.setdefault("suggestions", [])
+    text = " ".join(args.text.split())
+    if not 10 <= len(text) <= 300:
+        sys.exit("A suggestion is one line, 10 to 300 characters.")
+    if len(items) >= 3:
+        sys.exit("This list already has 3 suggestions for the lab.")
+    items.append({"text": text, "time": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    save(d, data)
+    print("Suggestion {} saved for the lab master.".format(len(items)))
+
+
+def lab_memory():
+    import memory                                      # hub/memory.py: the lab's shared memory
+    return memory
+
+
+def list_project(args):
+    try:
+        return load(list_dir(args.list)).get("project") if args.list else None
+    except SystemExit:
+        return None
+
+
+def cmd_memory(args):
+    """What the lab remembers for you: one line per fact (lab-wide, and this list's project), or one fact in full."""
+    m = lab_memory()
+    if args.name:
+        f = m.read_fact(args.name)
+        if not f or not m.reads_for("hartree", f):
+            sys.exit("No fact {} for you; hub/lit memory lists yours.".format(args.name))
+        m.record_reads([(args.name, "hartree", time.strftime("%Y-%m-%dT%H:%M:%S"))])
+        print("# {}\n\n{}".format(f["description"], f["body"]))
+        return
+    text = m.index_lines(m.select("hartree", project=list_project(args)))
+    print(text.strip() or "The lab's memory holds nothing for you yet.")
+
+
+def cmd_remember(args):
+    """Suggest a fact for the lab's memory. Nothing changes until the user approves it in the Memory window."""
+    m = lab_memory()
+    try:
+        sid = m.suggest("hartree", args.fact, args.why, project=list_project(args) or "", list_id=(args.list or "")[:4])
+    except m.MemoryError_ as exc:
+        sys.exit(str(exc))
+    print("Suggested as {}; {owner} decides in tonight's review.".format(sid, owner=site_config.OWNER))
+
+
+def cmd_lists(args):
+    """Every reading list in the lab, one line each, so a search builds on earlier ones instead of repeating them."""
+    mine = os.path.basename(list_dir(args.list)) if args.list else ""
+    rows = []
+    for d in sorted(glob.glob(os.path.join(BASE, "L[0-9][0-9][0-9]-*"))):
+        if not os.path.isfile(os.path.join(d, "list.json")):
+            continue
+        try:
+            data = load(d)
+        except ValueError:
+            continue
+        lid = os.path.basename(d)
+        title = data.get("title") or " ".join(str(data.get("prompt") or "").split())[:90]
+        bits = ["{} papers".format(len(data.get("papers") or []))]
+        bits += ["project " + data["project"]] if data.get("project") else []
+        bits += ["Fock's work order " + data["order"]] if data.get("order") else []
+        bits += [] if data.get("status") == "ready" else [data.get("status") or "in progress"]
+        rows.append("- {}{}: {} ({})".format(lid[:4], " (this list)" if lid == mine else "", title, ", ".join(bits)))
+    print("\n".join(rows) if rows else "No reading lists yet.")
+
+
+def lab_dir():
+    return lab_memory().LAB
+
+
+def order_thread(data):
+    """The Fock thread whose work order made this list, or None."""
+    if not data.get("order"):
+        return None
+    import questions
+    return next((o.get("thread") for o in questions.load_orders() if o.get("id") == data["order"]), None)
+
+
+def read_page(path):
+    with open(path) as f:
+        return f.read()
+
+
+def cmd_project(args):
+    """A project's page, read-only: goal, current question, key results, decisions, next steps."""
+    folder = os.path.join(lab_dir(), "projects")
+    slug = (args.slug or "").strip() or list_project(args) or ""
+    path = os.path.join(folder, slug + ".md")
+    if not re.match(r"^[a-z0-9][a-z0-9-]*$", slug) or not os.path.isfile(path):
+        names = sorted(os.path.basename(x)[:-3] for x in glob.glob(os.path.join(folder, "*.md")))
+        sys.exit("No project {!r}. Projects: {}".format(slug, ", ".join(names) or "none"))
+    print(read_page(path))
+
+
+def cmd_question(args):
+    """The note of a question the user works through with Fock, read-only (default: the one behind this list)."""
+    folder = os.path.join(lab_dir(), "questions")
+    slug = (args.slug or "").strip() or (order_thread(load(list_dir(args.list))) if args.list else None) or ""
+    path = os.path.join(folder, slug + ".md")
+    if not re.match(r"^[a-z0-9][a-z0-9-]*$", slug) or not os.path.isfile(path):
+        sys.exit("No question note {!r}. This list {} one of Fock's work orders.".format(
+            slug, "came from" if slug else "didn't come from"))
+    print(read_page(path))
+
+
+def cmd_tell_fock(args):
+    """A note for Fock, shown in the thread of the question this list serves. It waits there, and he reads it with
+    the user's next message (it doesn't start a turn on its own). At most 3 a day per list."""
+    import questions
+    d = list_dir(args.list)
+    data, lid = load(d), os.path.basename(d)
+    slug = order_thread(data)
+    if not slug:
+        sys.exit(f"This list didn't come from one of Fock's work orders, so there's no thread for a note; tell {site_config.OWNER} in your reply.")
+    if not os.path.isfile(questions.thread_path(slug)):
+        sys.exit("Fock's thread for this list ({}) is gone.".format(slug))
+    text = " ".join(args.text.split())
+    if not 10 <= len(text) <= 600:
+        sys.exit("A note to Fock is 10 to 600 characters.")
+    notes = data.setdefault("fock_notes", [])
+    if sum(1 for n in notes if n["time"].startswith(time.strftime("%Y-%m-%d"))) >= 3:
+        sys.exit(f"3 notes to Fock from this list today already; put the rest in your reply to {site_config.OWNER}.")
+    questions.add_message(slug, "Hartree", text, kind="note", list=lid)
+    questions.queue(slug, "note", "Hartree, about reading list {}: {}".format(lid[:4], text), silent=True, list=lid)
+    notes.append({"text": text, "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "thread": slug})
+    save(d, data)
+    print("Note left in Fock's thread {}. He reads it with {owner}'s next message there.".format(slug, owner=site_config.OWNER))
+
+
+def cmd_render(args):
+    import notebooks
+    d = list_dir(args.list)
+    data = load(d)
+    c = changes(data)
+    if c:                                      # a finished list changed: the change must be in the log first
+        if not args.final:
+            sys.exit('The list changed since rev {} ({}), and that isn\'t logged. Run hub/lit revise "<what changed>" '
+                     f'"<why: what {site_config.OWNER} asked>" first, then render.'.format(len(data["revisions"]), change_text(c)))
+        log_revision(data, c, change_text(c), "", auto=True)
+    data["status"] = "ready"
+    if not data.get("revisions"):
+        data["revisions"] = [first_rev(data)]     # its first render (or, for an older list, as it stands)
+    revs = data["revisions"]
+    papers = data["papers"]
+    peer = sum(1 for p in papers if p["peer_reviewed"])
+    pre = sum(1 for p in papers if p["peer_reviewed"] is False)
+    request = URL_RE.sub("", data["prompt"]).strip() or "(links only)"
+    head = ("# Reading list {} · {}\n\n"
+            "**Your request:** {}\n\n"
+            "{}{}"
+            "{} paper{} ({} peer reviewed, {} preprint{}) · prepared by Hartree, the literature researcher, on {}{}.\n\n"
+            "_Hartree picked these from titles, the first lines of abstracts, venues and citation data, and checked "
+            "each one exists (Crossref for DOIs, arXiv for preprints). The papers haven't been read or "
+            "summarized for you: the reasons say why each one is worth your time, not what it found._").format(
+        data["id"][:4], data.get("title") or (request[:80] + ("…" if len(request) > 80 else "")), request,
+        "**Scope now** (rev {}): {}\n\n".format(len(revs), data["scope"]) if data.get("scope") else "",
+        "**Hartree assumed:**\n\n{}\n\n".format("\n".join("- " + a for a in data["assumptions"])) if data.get("assumptions") else "",
+        len(papers), "" if len(papers) == 1 else "s", peer, pre, "" if pre == 1 else "s", data["created"][:10],
+        "; revised {} (rev {})".format(revs[-1]["time"][:10], len(revs)) if len(revs) > 1 else "")
+    sections = []
+    if len(revs) > 1:                          # the change log, newest first
+        sections.append("## Changes\n\n" + "\n".join("- " + rev_line(r) + ("  \n  " + rev_details(r, md=True) if rev_details(r) else "")
+                                                     for r in reversed(revs)))
+    if data["seeds"]:
+        sections.append("## You gave\n\nThe links in your request, identified. They're the starting points, "
+                        "not suggestions.\n\n" + "\n".join(seed_md(s) for s in data["seeds"]))
+    fresh = {x["id"] for x in revs[-1].get("added") or []} if len(revs) > 1 else set()
+    n = 0
+    for tag in TAGS:
+        group = [p for p in papers if p["tag"] == tag]
+        if group:
+            body = []
+            for p in group:
+                n += 1
+                body.append(entry_md(n, p, p["id"] in fresh))
+            sections.append("## {} ({})\n\n{}".format(TAG_TITLES[tag], len(group), "\n\n".join(body)))
+    if not papers:
+        sections.append("## No papers yet\n\nThe search didn't produce a list.")
+    if data.get("suggestions"):
+        sections.append("## Suggestions for the lab\n\n" + "\n".join("- " + x["text"] for x in data["suggestions"]))
+    note = ("## Hartree's note\n\n" + data["reply"]) if data.get("reply") else None
+    names = {"all": "OpenAlex + Semantic Scholar + arXiv", "openalex": "OpenAlex", "arxiv": "arXiv",
+             "s2": "Semantic Scholar", "related": "OpenAlex citation links"}
+    def searched(i, s):
+        if s.get("searched") or s.get("source") == "related":
+            return s.get("searched") or names["related"]
+        try:                                   # older records: the sources that returned results
+            found = json.load(open(os.path.join(d, "searches", "{:02d}.json".format(i))))["results"]
+            return " + ".join(x for x in ("OpenAlex", "Semantic Scholar", "arXiv")
+                              if any(x in r.get("sources", []) for r in found)) or names.get(s.get("source"))
+        except (OSError, ValueError, KeyError):
+            return names.get(s.get("source"), s.get("source"))
+    queries = "\n".join("- `{}`{}{}{} · {} · {} results".format(
+        s["query"], " · from {}".format(s["from"]) if s.get("from") else "", " · until {}".format(s["until"]) if s.get("until") else "",
+        " · " + s["type"] if s.get("type") else "", searched(i, s), s["hits"]) for i, s in enumerate(data["searches"], 1))
+    how = "## How these were found\n\n" + ((data["strategy"] + "\n\n") if data.get("strategy") else "") + \
+          ("Searches:\n\n" + queries if queries else "No searches recorded.")
+    tail = [x for x in (note, how) if x]
+    md_text = "\n\n".join([head] + sections + tail) + "\n"
+    nb_root = os.environ.get("RCC_NOTEBOOKS_DIR") or notebooks.NB      # a test hub renders into its copy
+    nb_path = os.path.join(nb_root, "literature", data["id"] + ".ipynb")
+    html_dir = os.path.join(nb_root, "html", "literature")
+    md_path = os.path.join(d, "READING-LIST.md")
+    same = os.path.isfile(md_path) and open(md_path).read() == md_text and os.path.isfile(nb_path)
+    if args.final and same and not c:         # the runner's render after a turn that changed nothing
+        save(d, data)
+        print("Nothing changed since the last render.")
+        return
+    open(md_path, "w").write(md_text)
+    notebooks.write_nb(nb_path, [notebooks.md(x) for x in [head] + sections + tail], "Reading list " + data["id"])
+    if os.path.exists(notebooks.JUPYTER):
+        os.makedirs(html_dir, exist_ok=True)
+        import subprocess
+        subprocess.run([notebooks.JUPYTER, "nbconvert", "--to", "html", "--no-input", "--log-level=ERROR",
+                        "--output-dir", html_dir, nb_path], capture_output=True, timeout=120)
+    data["rendered"] = now()
+    save(d, data)
+    print("Rendered {} papers and {} seeds (rev {}): {} · {} · {}".format(
+        len(papers), len(data["seeds"]), len(revs), os.path.relpath(md_path, HERE),
+        os.path.relpath(nb_path, HERE), os.path.relpath(os.path.join(html_dir, data["id"] + ".html"), HERE)))
+
+
+MUTATES = ("seeds", "resolve", "search", "related", "add", "remove", "move", "edit", "scope", "assume", "strategy",
+           "title", "suggest", "revise", "render", "tell-fock")   # tell-fock: only from the thread's own list
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="hub/lit", description="Reading lists: search, verify, render.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("new")
+    p.add_argument("prompt")
+    p.add_argument("--clarify", action="store_true")     # Hartree asks the user first (status clarifying)
+    sub.add_parser("seeds")
+    p = sub.add_parser("resolve")
+    p.add_argument("url")
+    p = sub.add_parser("search")
+    p.add_argument("query")
+    p.add_argument("--from", dest="year_from", type=int)
+    p.add_argument("--until", dest="year_to", type=int)
+    p.add_argument("--type", choices=["article", "review", "preprint"])
+    p.add_argument("--n", type=int, default=12)
+    p.add_argument("--source", choices=["all", "openalex", "arxiv", "s2"], default="all")
+    p = sub.add_parser("related")
+    p.add_argument("id")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--refs", action="store_true")
+    g.add_argument("--cited-by", action="store_true")
+    g.add_argument("--similar", action="store_true")
+    p.add_argument("--n", type=int, default=12)
+    p = sub.add_parser("add")
+    p.add_argument("id")
+    p.add_argument("why")
+    p.add_argument("--tag", choices=TAGS, default="background")
+    p.add_argument("--allow-retracted", action="store_true")
+    p = sub.add_parser("remove")
+    p.add_argument("id")
+    p.add_argument("--why")
+    p = sub.add_parser("move")
+    p.add_argument("id")
+    p.add_argument("n", type=int)
+    p = sub.add_parser("edit")
+    p.add_argument("id")
+    p.add_argument("--why")
+    p.add_argument("--tag", choices=TAGS)
+    p = sub.add_parser("scope")
+    p.add_argument("text")
+    p = sub.add_parser("assume")
+    p.add_argument("text", nargs="?")
+    p.add_argument("--clear", action="store_true")
+    p = sub.add_parser("revise")
+    p.add_argument("note")
+    p.add_argument("why")
+    p = sub.add_parser("strategy")
+    p.add_argument("text")
+    p = sub.add_parser("title")
+    p.add_argument("text")
+    sub.add_parser("show")
+    sub.add_parser("library")
+    sub.add_parser("pdf").add_argument("id")
+    sub.add_parser("log")
+    p = sub.add_parser("render")
+    p.add_argument("--final", action="store_true")       # the runner's, after a turn: logs unlogged changes itself
+    p = sub.add_parser("suggest")
+    p.add_argument("text")
+    p = sub.add_parser("memory")
+    p.add_argument("name", nargs="?")
+    p = sub.add_parser("remember")
+    p.add_argument("fact")
+    p.add_argument("why")
+    sub.add_parser("lists")
+    sub.add_parser("project").add_argument("slug", nargs="?")
+    sub.add_parser("question").add_argument("slug", nargs="?")
+    sub.add_parser("tell-fock").add_argument("text")
+    for s in sub.choices.values():
+        s.add_argument("--list", default=os.environ.get("RCC_LIT_LIST"))
+    args = ap.parse_args()
+    if getattr(args, "n", 12) > 25:
+        args.n = 25
+    mine = os.environ.get("RCC_LIT_LIST")              # a thread turn: only its list changes
+    if mine and args.cmd == "new":
+        sys.exit("Lists are started by the hub; in this thread you work on {}.".format(mine[:4]))
+    if mine and args.cmd in MUTATES and os.path.realpath(list_dir(args.list)) != os.path.realpath(list_dir(mine)):
+        sys.exit("You work on {} in this thread; other lists are read-only (hub/lit show --list {}).".format(
+            mine[:4], os.path.basename(list_dir(args.list))[:4]))
+    try:
+        {"new": cmd_new, "seeds": cmd_seeds, "resolve": cmd_resolve, "search": cmd_search, "related": cmd_related,
+         "add": cmd_add, "remove": cmd_remove, "move": cmd_move, "edit": cmd_edit, "scope": cmd_scope,
+         "assume": cmd_assume, "revise": cmd_revise, "strategy": cmd_strategy, "title": cmd_title, "show": cmd_show, "library": cmd_library, "pdf": cmd_pdf,
+         "log": cmd_log, "render": cmd_render, "suggest": cmd_suggest, "memory": cmd_memory,
+         "remember": cmd_remember, "lists": cmd_lists, "project": cmd_project, "question": cmd_question,
+         "tell-fock": cmd_tell_fock}[args.cmd](args)
+    except (urllib.error.URLError, TimeoutError) as exc:
+        sys.exit("Network problem talking to the literature databases: {}. Try again in a minute.".format(describe(exc)))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,155 @@
+/* Night (2026-12-04): the side panel and the windows in dark colours when the Mac is in Dark mode, or when the
+   night switch at the foot of the panel says so (ui/office.js sets body.night). Every rule starts with body.night, so it outranks the
+   daytime rule it replaces and the day styles stay as they are. Figures and structure thumbnails keep a light backing,
+   since the plots are drawn on white. */
+
+/* ---------- the side panel (ui/office.html, ui/board.js, ui/projects.js) ---------- */
+body.night #panel { --ink: #e4e8ef; --muted: #98a2b3; color: var(--ink); color-scheme: dark;
+                    background: rgba(18,22,31,.96); box-shadow: -6px 0 24px rgba(0,0,0,.45); }
+body.night #panel a { color: #8fb6ff; }
+body.night #panel .settings { background: rgba(18,22,31,.98); border-color: #2c3342; }
+body.night #panel .set-ico:hover { background: #2c3444; }
+body.night #panel .row button.mini { background: #2c3444; color: var(--ink); border-color: #3a4254; }
+body.night #panel .hd-ico:hover { background: #2c3444; }
+body.night #panel .hdr .us-chip { background: #252b37; }
+body.night #panel-toggle { background: #2a3140; color: #e4e8ef; }
+body.night #panel .card { background: #1d232f; box-shadow: 0 1px 3px rgba(0,0,0,.45); }
+body.night #panel code { background: #2a3140; }
+body.night #panel .row, body.night #panel .details, body.night #panel .lit, body.night #panel .sec,
+body.night #panel .dc-thread, body.night #panel .dc-tl, body.night #panel .notifs .nf, body.night #panel .note + .note,
+body.night #panel .item, body.night #panel .pj-row { border-color: #2c3342; }
+body.night #panel .details td { border-color: #333b4c; }
+body.night #panel .details .chip { background: #4a5368; }
+body.night #panel .actions button, body.night #panel .reply button, body.night #panel .dc-opts button,
+body.night #panel a.btn { background: #2c3444; color: var(--ink); }
+body.night #panel .actions button.primary, body.night #panel .dc-opts button.primary,
+body.night #panel .dc-review button { background: #3a6ff0; color: #fff; }
+body.night #panel .reply textarea, body.night #panel select.proj-pick, body.night #panel .bform input[type=text],
+body.night #panel .bform select, body.night #panel .bform input[type=date], body.night #panel .bnote,
+body.night #panel .bform textarea { background: #141922; color: var(--ink); border-color: #3a4254; }
+body.night #panel .card.drop { background: #1f2a40; }
+body.night #panel .hot { color: #ff7066; }
+body.night #panel .err, body.night #panel .late { color: #ff8075; }
+body.night #panel .soon, body.night #panel .pj-open { color: #e9b44f; }
+body.night #panel .dc-ms, body.night #panel .dc-chosen, body.night #panel .shared,
+body.night #panel .tag-answered { color: #6fcf97; }
+body.night #panel .tag-sent, body.night #panel .pj-row:hover .pj-title { color: #8fb6ff; }
+body.night #panel .pj-next { color: var(--muted); }
+body.night #panel .dc-visuals img { background: #e9edf3; }
+body.night #panel .dc-verdict.ok { background: #183526; color: #7fd8a4; }
+body.night #panel .dc-verdict.fix, body.night #panel .dc-verdict.stop,
+body.night #panel .dc-stale { background: #3a2817; color: #f0b26e; }
+body.night #panel .dc-verdict.none, body.night #panel .dc-review { background: #252b37; color: var(--muted); }
+body.night #panel .dc-thread .msg.me { background: #22304a; }
+body.night #panel .dc-thread .msg.lm { background: #2d2a22; }
+body.night #panel .dc-teach { background: #282338; }
+body.night #panel .dc-teach .dc-q { color: #bca3f2; }
+body.night #panel .dc-tl .tl-e { border-left-color: #4a5368; }
+body.night #panel .dc-tl .tl-e.you { border-left-color: #3a6ff0; }
+body.night #panel .dc-tl .tl-e.lab-master { border-left-color: var(--gold); }
+body.night #panel .dc-tl .tl-e.researcher { border-left-color: #3fa66b; }
+body.night #panel .dc-tl .tl-e:hover, body.night #panel .dc-tl .tl-e.open { background: #252b37; }
+body.night #panel .ms .bar, body.night #panel .pj-bar { background: #2c3342; }
+body.night #panel .todo .x, body.night #panel .notifs .x { color: #7d8698; }
+body.night #panel .warn-text { color: #f0a35a; }
+body.night #panel .us-chip.ok { color: #4fc7bd; } body.night #panel .us-chip.warn { color: #e9b44f; } body.night #panel .us-chip.hot { color: #ff7066; }
+
+/* ---------- windows on the editorial theme: Fock, Hartree, Memory, Plan, Library, Images, usage, slides ---------- */
+body.night .dk-modal[data-theme=editorial] {
+  --scheme: dark; --bg: #1c1915; --ink: #ece3d3; --muted: #a8998a; --kicker: #ece3d3; --card: #262119; --card-ink: #ece3d3;
+  --card-border: 1px solid #3b342a; --rule: #3b342a; --zebra: #2b251d; --fig-shadow: 0 2px 0 #3b342a; --st-bg: #262119; }
+body.night .dk-modal[data-theme=editorial] { color-scheme: dark; }
+body.night .dk-modal a { color: #e8b48c; }
+body.night .dk-modal img { background-color: #fff; }
+body.night .fk-card.err { border-color: #6b3a34; background: #3a201d; }
+body.night .fk-card.back { border-color: #6b5426; background: #33291a; }
+body.night .hk-p .warn, body.night .us-err { color: #ff8a80; }
+body.night .hk-p .c button.hk-drop:hover { color: #ff8a80; }
+body.night .gl-pic { background: #2b251d; }
+body.night .mm-problem { background: #3d1f1f; color: #f3a6a6; }
+body.night .mm-problem.warn { background: #3a2c14; color: #f0cf8a; }
+body.night .mm-diff .add, body.night .mm-sent { background: #183526; color: #8fe0b0; }
+body.night .mm-diff .del { background: #3d1f1f; color: #f3a6a6; }
+body.night .mm-nav button.on { background: #3b342a; color: var(--ink); }
+body.night .mm-checks input { background: #262119; border-color: #a8998a; }
+body.night .mm-checks input:checked { background-color: #127a75; border-color: #127a75; }
+
+/* Attachments in message boxes and threads (ui/attach.js) */
+body.night button.att-btn, body.night .att-pdf { background: #262119; color: #ece3d3; border-color: #3b342a; }
+body.night button.att-btn:hover { background: #2b251d; }
+body.night .att-img img { border-color: #3b342a; }
+body.night .att-gone { color: #a8998a; }
+
+/* ---------- the project room and its metro map (ui/projects.js, ui/metro.js) ---------- */
+body.night .pr-panel { background: #141922; color: #e4e8ef; color-scheme: dark; }
+body.night .pr-head { background: #1d232f; border-bottom-color: #2c3342; }
+body.night .pr-head .pr-count, body.night .pr-legend, body.night .pr-empty, body.night .pr-pagecol h3,
+body.night .pr-ask .lbl, body.night .pr-task .st, body.night .pr-thread .msg b, body.night .pr-thread .typing,
+body.night .pr-link, body.night .pr-next b { color: #98a2b3; }
+body.night .pr-head button { background: #2c3444; color: #e4e8ef; }
+body.night .pr-head button.on { background: #e4e8ef; color: #141922; }
+body.night .pr-pagecol { background: #1a1f2a; border-left-color: #2c3342; }
+body.night .pr-pagecol a { color: #8fb6ff; }
+body.night .pr-pagecol td { border-color: #333b4c; }
+body.night .pr-pagecol tr:first-child td { background: #222937; }
+body.night .pr-pagecol code { background: #2a3140; }
+body.night .pr-goal { background: #232b3b; }
+body.night .pr-strip { background: #2c3342; }
+body.night .pr-map::before { background: #3a4254; }
+body.night .pr-day, body.night .pr-task .tt small { color: #7d8698; }
+body.night .pr-node .mk { border-color: #141922; }
+body.night .pr-task { background: #1d232f; box-shadow: 0 1px 3px rgba(0,0,0,.45); }
+body.night .pr-task .hl { color: #c3cad6; }
+body.night .pr-thumbs img { background: #e9edf3; }
+body.night .pr-dec { background: #2a2340; color: #cbb8f5; }
+body.night .pr-dec .dm { background: #9a72d6; }
+body.night .pr-dec .q { color: #b5a6d6; }
+body.night .pr-open { background: #3a2c14; border-color: #6b5426; color: #f0cf8a; }
+body.night .pr-open b { color: #f0b44f; }
+body.night .pr-next { border-color: #4a5368; color: #c3cad6; }
+body.night .pr-node.next .mk { background: #141922 !important; border-color: #6b7385; }
+body.night .pr-ask { border-top-color: #2c3342; }
+body.night .pr-ask textarea { background: #141922; color: #e4e8ef; border-color: #3a4254; }
+body.night .pr-thread .msg.me { background: #22304a; }
+body.night .pr-thread .msg.lm { background: #2d2a22; }
+body.night .mt-head { color: #c3cad6; }
+body.night .mt-head .g { color: #e4e8ef; }
+body.night .mt-head button, body.night .mt-head a { background: #2c3444; color: #e4e8ef; }
+body.night .mt-head button:hover, body.night .mt-head a:hover { background: #364056; }
+body.night .mt-tile { background: #1d232f; box-shadow: 0 1px 3px rgba(0,0,0,.45); }
+body.night .mt-tile .v { color: #e4e8ef; }
+body.night .mt-tile .v small, body.night .mt-tile .l, body.night .mt-legend { color: #98a2b3; }
+body.night .mt-view { background: #121720; box-shadow: inset 0 0 0 1px #2c3342; }
+body.night .mt-band:nth-child(odd) { background: rgba(255,255,255,.03); }
+body.night .mt-band b, body.night .mt-label.next, body.night .mt-label small { color: #7d8698; }
+body.night .mt-label, body.night .mt-badge { color: #e4e8ef; }
+body.night .mt-label.current small { color: #e9b44f; }
+body.night .mt-dec { box-shadow: 0 0 0 3px #121720; }
+body.night .mt-ctl button { background: #2c3444; color: #e4e8ef; }
+body.night .mt-pop { background: #1d232f; color: #e4e8ef; }
+body.night .mt-pop .a, body.night .mt-pop .t a { color: #f2f4f8; }
+body.night .mt-pop .x, body.night .mt-pop .t .hl, body.night .mt-pop .d em { color: #98a2b3; }
+body.night .mt-pop .t, body.night .mt-pop .d { border-top-color: #2c3342; }
+body.night .mt-pop .th img { background: #e9edf3; }
+
+/* ---------- the 3D structure viewer and the projects in 3D (ui/structure.js, ui/constellation.js) ---------- */
+body.night .st-panel { background: #161b24; color: #e4e8ef; }
+body.night .st-head button, body.night .st-tool button { background: #2c3444; color: #e4e8ef; }
+body.night .st-head button.on, body.night .st-tool button.on { background: #e4e8ef; color: #161b24; }
+body.night .st-legend, body.night .st-tool, body.night .st-cap { background: rgba(29,35,47,.92); color: #e4e8ef; }
+body.night .st-legend small, body.night .st-hint, body.night .st-tool h4 span, body.night .st-tool small,
+body.night .st-tool .muted, body.night .st-spark .cap { color: #98a2b3; }
+body.night .st-spark .cap span:first-child { color: #e4e8ef; }
+body.night .st-tool input[type=range] { accent-color: #e4e8ef; }
+body.night .st-tag { color: #e4e8ef; background: rgba(29,35,47,.9); }
+body.night .st-tag.atom { color: #c3cad6; background: rgba(29,35,47,.8); }
+body.night .st-error { color: #ff8075; }
+body.night .cs-panel { background: #141922; color: #e4e8ef; }
+body.night .cs-head { background: #1d232f; border-bottom-color: #2c3342; }
+body.night .cs-head .sub { color: #98a2b3; }
+body.night .cs-head button { background: #2c3444; color: #e4e8ef; }
+body.night .cs-head button.on { background: #e4e8ef; color: #141922; }
+
+/* ---------- a sent to-do's answer (ui/board.js) ---------- */
+body.night .bd-view { background: #1c1915 !important; color: #ece3d3; }
+body.night .bd-view pre { background: #262119 !important; border-color: #3b342a !important; color: #ece3d3; }

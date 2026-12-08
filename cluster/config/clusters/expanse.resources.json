@@ -1,0 +1,15 @@
+{
+  "cluster": "expanse",
+  "source": "sinfo, scontrol show partition and sacctmgr show qos, 2026-10-02",
+  "unit": "SU",
+  "billing": "SU per hour: shared and debug charge max(cores, memory GB / 2); compute charges 128 per whole node",
+  "default": "shared",
+  "partitions": {
+    "shared":  {"use": "jobs up to 127 cores on one node; the default", "cores_per_node": 128, "max_cores_per_job": 127,
+                "mem_per_node_gb": 243, "max_nodes": 1, "max_hours": 48, "charge": "per-core", "gb_per_core_free": 2},
+    "compute": {"use": "jobs that fill whole nodes (128 cores or more)", "cores_per_node": 128, "mem_per_node_gb": 243, "max_nodes": 32,
+                "max_hours": 48, "charge": "whole-node", "node_su_per_hour": 128},
+    "debug":   {"use": "tests under 30 minutes", "cores_per_node": 128, "mem_per_node_gb": 243, "max_nodes": 2,
+                "max_hours": 0.5, "charge": "per-core", "gb_per_core_free": 2}
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "cluster": "bouchet",
+  "source": "sinfo, scontrol show partition and sacctmgr show qos, 2026-10-02",
+  "unit": "core-hours",
+  "billing": "No SUs; usage counts toward fairshare priority as core-hours (memory weighs 0.067 per GB)",
+  "default": "day",
+  "partitions": {
+    "day":   {"use": "jobs up to 24 hours; nodes have 48 (most numerous), 64, 128 or 192 cores", "cores_per_node": 64,
+              "common_cores_per_node": 48, "mem_per_node_gb": 368, "max_nodes": 20, "max_hours": 24, "charge": "per-core",
+              "gb_per_core_free": 15, "max_cores_per_user": 1500},
+    "mpi":   {"use": "multi-node MPI jobs on whole 64-core nodes", "cores_per_node": 64, "mem_per_node_gb": 487, "max_nodes": 48,
+              "max_hours": 48, "charge": "whole-node"},
+    "devel": {"use": "tiny tests: 4 cores, 60 GB, 6 hours", "cores_per_node": 4, "mem_per_node_gb": 60, "max_nodes": 1,
+              "max_hours": 6, "charge": "per-core", "gb_per_core_free": 15}
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "autoMemoryEnabled": false,
+  "permissions": {
+    "allow": [
+      "Read",
+      "Glob",
+      "Grep",
+      "WebSearch",
+      "WebFetch",
+      "Edit(hub/lab/questions/*.md)",
+      "Bash(hub/fock order:*)",
+      "Bash(hub/fock remember:*)"
+    ],
+    "deny": [
+      "Read(~/Documents/NewPOTCAR/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.claude.json)",
+      "Read(hub/lab/board.json)",
+      "Bash(ssh:*)",
+      "Bash(scp:*)",
+      "Bash(rsync:*)",
+      "Bash(rm:*)",
+      "Bash(curl:*)",
+      "Bash(python:*)",
+      "Bash(python3:*)",
+      "Bash(hub/rcc:*)",
+      "Bash(hub/labmaster:*)",
+      "Bash(hub/hartree:*)",
+      "Bash(hub/lit:*)",
+      "Agent",
+      "Task",
+      "NotebookEdit",
+      "Read(**/Talk/**)",
+      "Edit(**/Talk/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/hub/lab/fock/guard.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

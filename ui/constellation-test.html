@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- TEST PAGE (not used by the office): opens ui/constellation.js on the live /ui/state.json with a stub
+     ctx, or on the made-up demo projects (ui/test-fixtures/projects-state.json) while the lab has none.
+     It adds sample material lines to the demo projects to show shared materials.
+     ?theme=light tries the light background; ?nosample uses the live state unchanged. -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Test: constellation</title>
+  <style>
+    body { margin: 0; height: 100vh; font-family: -apple-system, "Inter", "Helvetica Neue", sans-serif;
+           background: linear-gradient(180deg, #8ec5e8 0%, #c9e3f0 55%, #f3e6cf 100%); }
+    #log { position: fixed; left: 12px; top: 8px; font: 12px ui-monospace, Menlo, monospace; color: #1f2530; }
+  </style>
+  <script type="importmap">
+    { "imports": {
+        "three": "/ui/vendor/three/build/three.module.js",
+        "three/addons/": "/ui/vendor/three/examples/jsm/" } }
+  </script>
+</head>
+<body>
+<div id="log">loading…</div>
+<script type="module">
+  import { openConstellation } from "./constellation.js?v=20261019a";
+  const params = new URLSearchParams(location.search);
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const hex = (c) => "#" + c.toString(16).padStart(6, "0");
+  const STATUS_COLOR = { new: 0x9aa3b2, queued: 0x9aa3b2, working: 0x4f8ef7, job_running: 0xf5b942, waiting_owner: 0xef5b5b, done: 0x46c37b };
+  const STATUS_TEXT = { new: "new", queued: "queued", working: "researcher working", job_running: "job on the cluster", waiting_owner: "waiting on you", done: "done" };
+  const log = (m) => { document.getElementById("log").textContent = m; console.log(m); };
+  let state = await (await fetch("/ui/state.json", { cache: "no-store" })).json();
+  if (!(state.projects || []).length)                                  // no projects yet: the made-up demo ones
+    state = await (await fetch("/ui/test-fixtures/projects-state.json", { cache: "no-store" })).json();
+  if (!params.has("nosample")) {
+    const sample = {                                                   // sample lines, until those projects have maps
+      "demo-oxide-gaps": [{ id: "oxa", material: "Demo oxide A", element: "Ba", tasks: /DEM00[12]/ }, { id: "oxb", material: "Demo oxide B", element: "Sr", tasks: /DEM003/ }],
+      "demo-film-on-substrate": [{ id: "oxa", material: "Demo oxide A", element: "Ba", tasks: /FLM/ }],
+    };
+    for (const p of state.projects || []) {
+      const lines = sample[p.slug];
+      if (!lines || p.map) continue;
+      p.map = { lines: lines.map(({ tasks, ...l }) => l),
+                stations: lines.map((l) => ({ id: l.id, lines: [l.id], tasks: p.tasks.filter((t) => l.tasks.test(t.id)).map((t) => t.id) })) };
+    }
+  }
+  const ctx = { esc, hex, STATUS_COLOR, STATUS_TEXT, md: esc, test: true, theme: params.get("theme") || "dark",
+                openProject: (slug) => log("openProject " + slug), openTask: (id) => log("openTask " + id) };
+  window.closeIt = openConstellation(state, ctx);
+  log("open: " + (state.projects || []).length + " projects");
+</script>
+</body>
+</html>

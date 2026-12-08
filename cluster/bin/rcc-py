@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Run a Python script from the task directory inside a sandbox (bubblewrap; Singularity on Expanse):
+# the filesystem is read-only except the task directory, there is no network, and credentials
+# and POTCARs are hidden. Other tasks' folders and scratch outputs are readable, so analysis can
+# load their results (I048). For researchers (analysis, triage) that need numpy/scipy/matplotlib.
+#   rcc-py <script.py> [args...]
+set -euo pipefail
+RCC_HOME="$(cd "$(dirname "$0")/.." && pwd -P)"
+RCC_PYTHON="python3"
+RCC_POTCAR_LIB=""
+[ -f "$RCC_HOME/config/local.env" ] && . "$RCC_HOME/config/local.env"
+TASK="${RCC_TASK_DIR:?rcc-py only runs inside a researcher session}"
+[ $# -ge 1 ] || { echo "usage: rcc-py <script.py> [args...]" >&2; exit 2; }
+[ -f "$1" ] || { echo "No such script: $1" >&2; exit 2; }
+script="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
+case "$script" in
+  "$TASK"/*) ;;
+  *) echo "rcc-py runs only scripts inside your task directory ($TASK)" >&2; exit 2 ;;
+esac
+TASKS="$(cd "$RCC_HOME/tasks" && pwd -P)"
+RUNS=""
+[ -n "${RCC_SCRATCH_RUNS:-}" ] && [ -d "$RCC_SCRATCH_RUNS" ] && RUNS="$(cd "$RCC_SCRATCH_RUNS" && pwd -P)"
+# Every POTCAR a script could reach, in any task or its scratch outputs: each is covered with /dev/null.
+potcars() { find "$TASKS" "$TASK" ${RUNS:+"$RUNS"} -name 'POTCAR*' -type f 2>/dev/null | sort -u; }
+
+if [ "${RCC_SANDBOX:-bwrap}" = singularity ]; then
+  # Expanse: no user namespaces, so no bwrap. A Singularity jail gives the same guarantees:
+  # only the task dir (writable), the other tasks and scratch outputs (read-only) and /cm/shared
+  # (read-only, for the module Python) exist, no home directory, no network, and no POTCAR can be read.
+  set +u
+  for f in /etc/profile.d/00-sdsc-modules.sh /etc/profile.d/modules.sh; do [ -f "$f" ] && . "$f"; done
+  module purge >/dev/null 2>&1
+  module load $RCC_PY_MODULES singularitypro >/dev/null 2>&1 || { echo "rcc-py: could not load $RCC_PY_MODULES" >&2; exit 1; }
+  set -u
+  binds=(--bind /cm/shared:/cm/shared:ro --bind "$TASKS:$TASKS:ro")       # parents first, then the task over them
+  binds+=(--bind "$RCC_HOME/config:$RCC_HOME/config:ro")                   # the lab's plot style (MATPLOTLIBRC)
+  [ -n "$RUNS" ] && binds+=(--bind "$RUNS:$RUNS:ro")                       # large outputs of every task
+  binds+=(--bind "$TASK:$TASK" --bind "$TASK/.rcc:$TASK/.rcc:ro")
+  while IFS= read -r f; do
+    binds+=(--bind "/dev/null:$f")
+  done < <(potcars)
+  case "$PWD" in "$TASK"|"$TASK"/*) here="$PWD" ;; *) here="$TASK" ;; esac
+  export SINGULARITYENV_PATH="$PATH" SINGULARITYENV_PYTHONPATH="${PYTHONPATH:-}" \
+         SINGULARITYENV_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" SINGULARITYENV_MPLBACKEND=Agg \
+         SINGULARITYENV_MPLCONFIGDIR=/tmp/mpl SINGULARITYENV_PYTHONDONTWRITEBYTECODE=1 \
+         SINGULARITYENV_MATPLOTLIBRC="$RCC_HOME/config/matplotlibrc"
+  exec singularity exec --containall --no-home --net --network none "${binds[@]}" --pwd "$here" \
+    "$RCC_SIF" "$RCC_PYTHON" "$script" "${@:2}"
+fi
+
+hide=()
+for d in "$HOME/.ssh" "$HOME/.claude" "$HOME/.config" "$HOME/.vnc"; do
+  [ -d "$d" ] && hide+=(--tmpfs "$(readlink -f "$d")")
+done
+if [ -n "$RCC_POTCAR_LIB" ] && [ -d "$RCC_POTCAR_LIB" ]; then
+  hide+=(--tmpfs "$(readlink -f "$RCC_POTCAR_LIB")")
+fi
+for f in "$HOME/.claude.json" "$HOME/.netrc" "$HOME/.bash_history" "$HOME/.Xauthority"; do
+  [ -f "$f" ] && hide+=(--ro-bind /dev/null "$(readlink -f "$f")")
+done
+while IFS= read -r f; do
+  hide+=(--ro-bind /dev/null "$f")
+done < <(potcars)
+
+exec bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp \
+  --bind "$TASK" "$TASK" --ro-bind "$TASK/.rcc" "$TASK/.rcc" \
+  "${hide[@]}" --unshare-net --die-with-parent --chdir "$PWD" \
+  --setenv MPLBACKEND Agg --setenv MPLCONFIGDIR /tmp/mpl --setenv PYTHONDONTWRITEBYTECODE 1 \
+  --setenv MATPLOTLIBRC "$RCC_HOME/config/matplotlibrc" \
+  "$RCC_PYTHON" "$script" "${@:2}"

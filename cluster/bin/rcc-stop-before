@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# Stop VASP and Quantum ESPRESSO cleanly before the job's Slurm time limit, so their outputs are whole and stage-out has
+# time (a TIMEOUT kill cut T023's stage-out short, 2026-10-02). In job.sh, after rcc-stage in; the program's srun or
+# mpirun stays in the foreground (T023's triage-1 ran srun with & and VASP couldn't read INCAR):
+#   STOP=$(rcc-stop-before <minutes> "$RUN/<dir>"...)    returns at once; a watcher runs on in the background
+#   cd "$RUN/<dir>" && srun vasp_std; cd "$RUN"
+#   kill $STOP 2>/dev/null                               after the last program step
+# <minutes> is the margin: max(15, 1.5 x the longest stretch the code runs before it can stop: one ionic step of a VASP
+# relaxation or MD, otherwise one SCF step). `rcc-usage plan` prints it. The time left comes from Slurm at job start
+# (SLURM_JOB_END_TIME, else squeue %L), not from the script's -t (submit.txt lines can change it). A job shorter than twice
+# the margin stops at half its time.
+# At (limit - margin) the watcher writes STOPCAR "LSTOP = .TRUE." in each folder (VASP stops after the ionic step it is in)
+# and <prefix>.EXIT next to each QE input and in its outdir (QE stops at its next check, keeping restart data). At a third of
+# the margin before the limit it adds "LABORT = .TRUE." (VASP stops after the electronic step it is in), for a step that ran
+# long. Until killed it keeps these files in place, so a program the job starts later stops at once. Each folder gets
+# rcc-stop.txt (job, times), which rcc-stage out copies back first; the station's check reads it as a clean stop.
+# QE inputs with a max_seconds line get it set, in the scratch copy, to the seconds until the stop.
+# Outside a Slurm job, or with no limit from Slurm, it does nothing (and prints no watcher id).
+#   rcc-stop-before --plan <minutes>    print "left <s> margin <s> soft <s> hard <s>" (seconds from now) and exit
+set -uo pipefail
+plan=false
+[ "${1:-}" = --plan ] && { plan=true; shift; }
+minutes="${1:-}"; shift || true
+case "$minutes" in ''|*[!0-9]*) echo "usage: rcc-stop-before [--plan] <minutes> <scratch dir>..." >&2; exit 2 ;; esac
+say() { echo "rcc-stop-before: $*" >&2; }
+stamp() { date -d "@$1" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date -r "$1" '+%Y-%m-%d %H:%M:%S'; }
+
+seconds_left() {   # from Slurm: the job's projected end, else squeue's TIME_LEFT ([D-]HH:MM:SS, MM:SS)
+  local now l="" try d=0 a b c
+  now=$(date +%s)
+  if [ -n "${SLURM_JOB_END_TIME:-}" ] && [ "${SLURM_JOB_END_TIME//[0-9]/}" = "" ] && [ "$SLURM_JOB_END_TIME" -gt "$now" ]; then
+    echo $((SLURM_JOB_END_TIME - now)); return 0
+  fi
+  [ -n "${SLURM_JOB_ID:-}" ] || return 1
+  for try in 1 2 3; do
+    l=$(squeue -h -j "$SLURM_JOB_ID" -o %L 2>/dev/null | head -n 1 | tr -d ' ')
+    [ -z "$l" ] && [ -n "${SLURM_ARRAY_JOB_ID:-}" ] && \
+      l=$(squeue -h -j "${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID:-0}" -o %L 2>/dev/null | head -n 1 | tr -d ' ')
+    [ -n "$l" ] && break
+    [ "$try" = 3 ] || sleep 5
+  done
+  case "$l" in ''|*[!0-9:-]*) return 1 ;; esac          # INVALID, UNLIMITED, NOT_SET
+  case "$l" in *-*) d=${l%%-*}; l=${l#*-} ;; esac
+  IFS=: read -r a b c <<< "$l"
+  if [ -n "${c:-}" ]; then :; elif [ -n "${b:-}" ]; then c=$b; b=$a; a=0; else c=$a; b=0; a=0; fi
+  echo $(( 10#${d:-0} * 86400 + 10#${a:-0} * 3600 + 10#${b:-0} * 60 + 10#${c:-0} ))
+}
+
+start=$(date +%s)
+left=$(seconds_left) || { say "no time limit from Slurm here; nothing will be stopped early"; exit 0; }
+margin=$((minutes * 60)); [ "$margin" -ge 900 ] || margin=900
+[ "$margin" -le $((left / 2)) ] || margin=$((left / 2))
+soft=$((left - margin)); hard=$((left - margin / 3))
+if $plan; then echo "left $left margin $margin soft $soft hard $hard"; exit 0; fi
+[ $# -gt 0 ] || { echo "usage: rcc-stop-before <minutes> <scratch dir>..." >&2; exit 2; }
+
+qe_stops() {   # <dir>: "<prefix>.EXIT" paths for the QE inputs there, next to the input and in its outdir
+  local d="$1" f p o
+  for f in "$d"/*.in; do
+    [ -f "$f" ] && grep -qiE '^[[:space:]]*&(control|inputph|inputhp|path|inputpp|projwfc|dos|bands)' "$f" || continue
+    p=$(grep -ioE "prefix[[:space:]]*=[[:space:]]*['\"][^'\"]+" "$f" | head -n 1 | sed "s/.*['\"]//")
+    o=$(grep -ioE "outdir[[:space:]]*=[[:space:]]*['\"][^'\"]+" "$f" | head -n 1 | sed "s/.*['\"]//")
+    p=${p:-pwscf}; o=${o:-${ESPRESSO_TMPDIR:-.}}
+    case "$o" in /*) ;; *) o="$d/$o" ;; esac
+    echo "$d/$p.EXIT"
+    [ -d "$o" ] && echo "${o%/}/$p.EXIT"
+  done | sort -u
+}
+set_max_seconds() {   # <file> <seconds>: the value of an existing max_seconds line
+  local f="$1" s="$2"
+  grep -qi 'max_seconds' "$f" || return 0
+  awk -v s="$s" '{
+    l = tolower($0); i = index(l, "max_seconds")
+    if (i > 0 && index(substr(l, 1, i - 1), "!") == 0) {
+      rest = substr($0, i + 11)
+      if (match(rest, /^[ \t]*=[ \t]*[^ \t,\/]+/)) {
+        eq = substr(rest, 1, RLENGTH); sub(/[^ \t=]+$/, "", eq)
+        $0 = substr($0, 1, i + 10) eq s substr(rest, RLENGTH + 1)
+      }
+    }
+    print }' "$f" > "$f.rcc-tmp" && mv -f "$f.rcc-tmp" "$f"
+}
+
+dirs=()
+for d in "$@"; do
+  [ -d "$d" ] || { say "$d: no such folder; skipped"; continue; }
+  dirs+=("$(cd "$d" && pwd -P)")
+done
+[ ${#dirs[@]} -gt 0 ] || exit 0
+for d in "${dirs[@]}"; do
+  for f in "$d"/*.in; do [ -f "$f" ] && set_max_seconds "$f" "$soft"; done
+done
+job="job ${SLURM_JOB_ID:-?}"; [ -n "${SLURM_ARRAY_JOB_ID:-}" ] && job="$job (array ${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID:-?})"
+say "$job has $left s left; asks the code to stop at $(stamp $((start + soft))) (LSTOP, QE .EXIT), $margin s before the limit, and at $(stamp $((start + hard))) (LABORT)"
+
+watcher() {   # <parent pid>: the job script; the watcher ends with it
+  local parent="$1" now level=0 next d f w=""
+  stops() { for d in "${dirs[@]}"; do echo "$d/STOPCAR"; qe_stops "$d"; done; }
+  cleanup() { [ -n "$w" ] && kill "$w" 2>/dev/null; stops | while IFS= read -r f; do rm -f "$f"; done; exit 0; }
+  trap cleanup TERM INT HUP
+  while kill -0 "$parent" 2>/dev/null; do
+    now=$(date +%s)
+    if [ "$now" -ge $((start + soft)) ] && [ $level -lt 1 ]; then
+      for d in "${dirs[@]}"; do
+        { echo "rcc-stop-before: $job stopped the code before its time limit (margin $margin s, $left s left at $(stamp "$start"))"
+          echo "asked  LSTOP at $(stamp "$now") ($now), $((start + left - now)) s before the limit"; } >> "$d/rcc-stop.txt"
+      done
+      say "asked the code to stop (LSTOP, QE .EXIT) in ${dirs[*]}"
+      level=1
+    fi
+    if [ "$now" -ge $((start + hard)) ] && [ $level -lt 2 ]; then
+      for d in "${dirs[@]}"; do
+        echo "asked  LABORT at $(stamp "$now") ($now), $((start + left - now)) s before the limit" >> "$d/rcc-stop.txt"
+      done
+      say "asked VASP to stop after its electronic step (LABORT) in ${dirs[*]}"
+      level=2
+    fi
+    if [ $level -gt 0 ]; then                                  # keep the requests in place until killed
+      for d in "${dirs[@]}"; do
+        if [ $level = 2 ]; then printf 'LSTOP = .TRUE.\nLABORT = .TRUE.\n'; else printf 'LSTOP = .TRUE.\n'; fi \
+          > "$d/.STOPCAR.rcc-tmp" && mv -f "$d/.STOPCAR.rcc-tmp" "$d/STOPCAR"
+        qe_stops "$d" | while IFS= read -r f; do [ -e "$f" ] || : > "$f"; done
+      done
+      next=15; [ $level = 2 ] || [ $((start + hard - now)) -ge 15 ] || next=$((start + hard - now))
+    else
+      next=$((start + soft - now)); [ "$next" -le 30 ] || next=30
+    fi
+    [ "$next" -ge 1 ] || next=1
+    sleep "$next" & w=$!; wait "$w"; w=""
+  done
+  cleanup
+}
+watcher "$PPID" </dev/null >&2 &
+echo $!

@@ -1,0 +1,132 @@
+{
+ "projects": [
+  {
+   "slug": "demo-oxide-gaps",
+   "title": "Demo: gaps of two oxides",
+   "status": "active",
+   "goal": "Made-up demo data for the test page.",
+   "question": "Does a hybrid functional fix the demo gap?",
+   "updated": "2026-12-02T10:00:00",
+   "page": "## Goal\nMade-up demo project for the projects test page (no real data).\n\n## Status\nOne demo task is done; one waits on a choice.\n\n## Current question\nDoes a hybrid functional fix the demo gap?\n\n## Key results\n| Quantity | Value | Task |\n|---|---|---|\n| Demo gap (PBE) | 1.80 eV | DEM001 |\n\n## Decisions\n- 2026-12-01: demo cutoff 520 eV (demo).\n\n## Next\n- Run the demo hybrid step.\n",
+   "next": [
+    "Run the demo hybrid step."
+   ],
+   "tasks": [
+    {
+     "id": "DEM001-demo-scf",
+     "title": "Demo SCF and bands",
+     "status": "done",
+     "cluster": "bouchet",
+     "date": "2026-12-01T09:00:00",
+     "headline": "Demo gap 1.80 eV (PBE)",
+     "why": "Baseline for the demo",
+     "figure": null,
+     "structure": null,
+     "notebook": null
+    },
+    {
+     "id": "DEM002-demo-convergence",
+     "title": "Demo cutoff convergence",
+     "status": "waiting_owner",
+     "cluster": "bouchet",
+     "date": "2026-12-01T15:00:00",
+     "headline": "Demo: 520 eV within 1 meV/atom",
+     "why": "Choose the demo cutoff",
+     "figure": null,
+     "structure": null,
+     "notebook": null
+    },
+    {
+     "id": "DEM003-demo-hybrid",
+     "title": "Demo hybrid gap",
+     "status": "job_running",
+     "cluster": "expanse",
+     "date": "2026-12-02T08:00:00",
+     "headline": "",
+     "why": "The demo hybrid step",
+     "figure": null,
+     "structure": null,
+     "notebook": null
+    }
+   ],
+   "decisions": [
+    {
+     "time": "2026-12-01T16:00:00",
+     "task": "DEM002-demo-convergence",
+     "question": "Demo convergence criteria",
+     "choice": "dE < 1 meV/atom (demo)"
+    }
+   ],
+   "lists": [
+    {
+     "id": "L901-demo-reading-list",
+     "prompt": "Demo reading list (made up)",
+     "count": 3,
+     "html": null
+    }
+   ],
+   "open": [
+    {
+     "kind": "decision",
+     "text": "Pick the demo cutoff",
+     "task": "DEM002-demo-convergence"
+    }
+   ]
+  },
+  {
+   "slug": "demo-film-on-substrate",
+   "title": "Demo: a film on a substrate",
+   "status": "active",
+   "goal": "Made-up demo data for the test page.",
+   "question": "Which demo registry is lowest?",
+   "updated": "2026-12-02T11:00:00",
+   "page": "## Goal\nMade-up demo project: a thin film on a substrate (no real data).\n\n## Status\nThe demo lattice scan is running.\n\n## Current question\nWhich demo registry is lowest?\n\n## Next\n- Read the demo scan.\n",
+   "next": [
+    "Read the demo scan."
+   ],
+   "tasks": [
+    {
+     "id": "FLM001-demo-lattice-scan",
+     "title": "Demo lattice scan",
+     "status": "done",
+     "cluster": "expanse",
+     "date": "2026-12-01T10:00:00",
+     "headline": "Demo a0 = 3.30 Å",
+     "why": "Find the demo lattice constant",
+     "figure": null,
+     "structure": null,
+     "notebook": null
+    },
+    {
+     "id": "FLM002-demo-registry-scan",
+     "title": "Demo registry scan",
+     "status": "job_running",
+     "cluster": "expanse",
+     "date": "2026-12-02T09:00:00",
+     "headline": "",
+     "why": "Compare demo registries",
+     "figure": null,
+     "structure": null,
+     "notebook": null
+    }
+   ],
+   "decisions": [],
+   "lists": [],
+   "open": []
+  }
+ ],
+ "recall": {
+  "due": [
+   {
+    "id": "R901",
+    "project": "demo-oxide-gaps",
+    "q": "What is the demo PBE gap?",
+    "a": "1.80 eV (made-up demo value).",
+    "task": "DEM001-demo-scf",
+    "figure": null
+   }
+  ],
+  "due_count": 1,
+  "total": 1
+ }
+}

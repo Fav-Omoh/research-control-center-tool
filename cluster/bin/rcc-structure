@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Structures for the desk-card viewer (and VESTA), and the viewer's extras, from VASP or Quantum ESPRESSO files.
+# Outputs share one name in analysis/; the viewer finds <name>.view.json next to <name>.vasp and shows what it lists.
+#   rcc-structure relax/CONTCAR -o analysis/relaxed.vasp                    a VASP structure (any POSCAR, CONTCAR)
+#   rcc-structure relax/OUTCAR -o analysis/relaxed.vasp --trajectory --moments
+#                                     last ionic step, every step (XDATCAR, energy and max force per step), moments
+#   rcc-structure run1/OUTCAR cont-1/OUTCAR -o analysis/relaxed.vasp --trajectory   a relaxation and its continuation
+#   rcc-structure old/OSZICAR new/OUTCAR ...                       a run without positions: energies only, in order
+#   rcc-structure scf/CHGCAR -o analysis/sto.vasp --density        charge (and ISPIN 2 spin) density on a small grid
+#   rcc-structure iface/CHGCAR --density analysis/iface.density.bin --minus slab/CHGCAR layer/CHGCAR
+#                                                                   adds interface minus its parts (same grid and cell)
+#   rcc-structure relax/relax.out -o analysis/relaxed.vasp --trajectory --moments   QE pw.x output, the same way
+#   rcc-structure rho.cube -o analysis/x.vasp --density [--spin spin.cube]          QE pp.x output (cube or filplot)
+#   rcc-structure scf.in -o analysis/start.vasp                    the input geometry
+#   rcc-structure relax.out --step 0 -o analysis/start.vasp        any frame (0 = first)
+#   rcc-structure scf.in --kspacing 0.20                           the K_POINTS automatic mesh for a spacing (1/A)
+#   rcc-structure relax.out --cards                                the last step as QE cards
+# Densities read on a login node may be at most 400 MB in total (larger: a one-core Slurm job; see station/viz_io.py).
+set -euo pipefail
+RCC_HOME="$(cd "$(dirname "$0")/.." && pwd -P)"
+RCC_STATION_PYTHON="python3"
+[ -f "$RCC_HOME/config/local.env" ] && . "$RCC_HOME/config/local.env"
+exec "$RCC_STATION_PYTHON" "$RCC_HOME/station/viz_io.py" structure "$@"

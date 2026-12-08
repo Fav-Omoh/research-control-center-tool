@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- TEST PAGE (not used by the office): opens a deck in the slide viewer without marking anything seen.
+     ?id=<deck id>&n=<slide number, from 1> -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Test: slide deck</title>
+  <script type="importmap">
+    { "imports": {
+        "three": "/ui/vendor/three/build/three.module.js",
+        "three/addons/": "/ui/vendor/three/examples/jsm/" } }
+  </script>
+  <style>body { margin: 0; background: #ddd; }</style>
+</head>
+<body>
+  <script type="module">
+    import { openDeck } from "./deck.js";
+    if (new URLSearchParams(location.search).get("theme")) localStorage.setItem("rcc-deck-theme", new URLSearchParams(location.search).get("theme"));
+    const q = new URLSearchParams(location.search);
+    await openDeck(q.get("id") || "daily-2026-10-02-me");
+    for (let k = 1; k < +(q.get("n") || 1); k++) document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+  </script>
+</body>
+</html>

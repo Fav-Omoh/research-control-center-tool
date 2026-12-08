@@ -1,0 +1,77 @@
+{
+  "permissions": {
+    "allow": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Bash(hub/rcc:*)",
+      "Edit(hub/drafts/**)",
+      "Edit(results/**)",
+      "WebSearch",
+      "WebFetch",
+      "Bash(ls:*)",
+      "Bash(cd:*)",
+      "Bash(file:*)",
+      "Bash(python3 -m json.tool:*)",
+      "Edit(hub/lab/state/**)",
+      "Edit(hub/lab/projects/**)",
+      "Edit(hub/lab/decks/**)",
+      "Edit(hub/library/notes/**)"
+    ],
+    "deny": [
+      "Read(~/Documents/NewPOTCAR/**)",
+      "Read(~/.ssh/**)",
+      "Bash(ssh:*)",
+      "Bash(scp:*)",
+      "Bash(rsync:*)",
+      "Bash(rm:*)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.claude.json)",
+      "Bash(hub/rcc bouchet approve:*)",
+      "Bash(hub/rcc bouchet rerun:*)",
+      "Bash(hub/rcc bouchet accept:*)",
+      "Bash(hub/rcc bouchet cancel:*)",
+      "Bash(hub/rcc bouchet allow-untested:*)",
+      "Bash(hub/rcc expanse approve:*)",
+      "Bash(hub/rcc expanse rerun:*)",
+      "Bash(hub/rcc expanse accept:*)",
+      "Bash(hub/rcc expanse cancel:*)",
+      "Bash(hub/rcc expanse allow-untested:*)",
+      "Bash(hub/rcc lab memory approve:*)",
+      "Bash(hub/rcc lab memory reject:*)",
+      "Bash(hub/rcc lab memory remember:*)",
+      "Bash(hub/rcc lab memory archive:*)",
+      "Bash(hub/rcc lab memory restore:*)",
+      "Bash(hub/rcc lab memory delete:*)",
+      "Bash(hub/rcc lab memory undo:*)",
+      "Bash(hub/rcc lab memory file:*)",
+      "Bash(hub/rcc lab memory page-keep:*)",
+      "Bash(hub/rcc lab memory page-undo:*)",
+      "Bash(hub/rcc lab memory edit:*)",
+      "Bash(hub/rcc lab memory purge:*)",
+      "Bash(hub/rcc lab memory keep:*)",
+      "Edit(hub/lab/NOTEBOOK.md)",
+      "Edit(hub/lab/STANDARDS.md)",
+      "Edit(hub/lab/systems/**)",
+      "Edit(hub/lab/memory/**)",
+      "Read(hub/lab/.agent-state.md)",
+      "Edit(hub/lab/.agent-state.md)",
+      "Read(**/Talk/**)",
+      "Edit(**/Talk/**)",
+      "Read(hub/lab/board.json)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/hub/lab/guard.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

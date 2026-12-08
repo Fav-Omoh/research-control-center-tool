@@ -1,0 +1,62 @@
+<!doctype html>
+<!-- Test page for ui/structure.js (thumbnails + viewer and its tools). Not used by the office.
+     Open it from a hub or a static server on the project folder; the tool cases need the viewer exports in results/
+     (LAB004, a kept lab task) and the synthetic fixture in ui/test-fixtures/viewer/. -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>structure.js test</title>
+  <style>
+    body { margin: 0; padding: 20px; font: 13px -apple-system, sans-serif; background: #eef1f6; }
+    .row { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+    .card { background: #fff; border-radius: 8px; padding: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+    .card img { display: block; width: 220px; height: 150px; }
+    button { font: 600 12px/1 inherit; border: 0; border-radius: 6px; padding: 7px 10px; cursor: pointer; background: #e3e7ee; }
+  </style>
+  <script>window.errs = []; addEventListener("error", (e) => errs.push(e.message)); addEventListener("unhandledrejection", (e) => errs.push(String(e.reason)));</script>
+  <script type="importmap">
+    { "imports": {
+        "three": "/ui/vendor/three/build/three.module.js",
+        "three/addons/": "/ui/vendor/three/examples/jsm/" } }
+  </script>
+</head>
+<body>
+  <div class="row" id="thumbs"></div>
+  <div class="row" id="tools"></div>
+  <script type="module">
+    import { openStructure, structureThumb, parseStructure } from "/ui/structure.js";
+    const files = [
+      ["Cubic SrTiO3 (LAB004)", "/results/LAB004-srtio3-cubic-scf-expanse/analysis/srtio3.vasp"],
+      ["Synthetic BaTiO3", "/ui/test-fixtures/viewer/bto.vasp"],
+    ];
+    // Viewer tools: each structure has rcc-structure's <name>.view.json next to it.
+    window.cases = {
+      sto: { title: "LAB004 · SrTiO3 charge density", url: "/results/LAB004-srtio3-cubic-scf-expanse/analysis/srtio3.vasp" },
+      bto: { title: "Synthetic BaTiO3 · spin, difference, noncollinear moments", url: "/ui/test-fixtures/viewer/bto.vasp" },
+    };
+    window.openStructure = openStructure;
+    window.parseStructure = parseStructure;
+    window.files = files;
+    window.open1 = (k) => openStructure(cases[k]);
+    window.modal = () => document.querySelector(".st-modal")?.rcc;              // the viewer's test handle
+    window.tool = (name) => document.querySelector(`.st-head button[data-tool="${name}"]`)?.click();
+    for (const [k, c] of Object.entries(cases)) {
+      const b = Object.assign(document.createElement("button"), { textContent: c.title });
+      b.onclick = () => open1(k);
+      document.getElementById("tools").appendChild(b);
+    }
+    window.thumbsDone = Promise.all(files.map(async ([title, url]) => {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.innerHTML = `<b>${title}</b>`;
+      document.getElementById("thumbs").appendChild(card);
+      try {
+        const img = new Image();
+        img.src = await structureThumb(url);
+        img.onclick = () => openStructure({ title, url });
+        card.appendChild(img);
+      } catch (err) { card.insertAdjacentHTML("beforeend", `<div style="color:#b3413b">${err.message}</div>`); }
+    })).then(() => "ok");
+  </script>
+</body>
+</html>

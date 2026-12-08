@@ -1,0 +1,29 @@
+{
+  "autoMemoryEnabled": false,
+  "permissions": {
+    "allow": [
+      "Read",
+      "Glob",
+      "Grep"
+    ],
+    "deny": [
+      "Read(~/Documents/NewPOTCAR/**)",
+      "Read(**/POTCAR*)",
+      "Read(~/.ssh/**)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.claude.json)",
+      "Read(hub/lab/board.json)",
+      "Read(site.env)",
+      "Bash",
+      "Write",
+      "Edit",
+      "WebSearch",
+      "WebFetch",
+      "Agent",
+      "Task",
+      "NotebookEdit",
+      "Read(**/Talk/**)",
+      "Edit(**/Talk/**)"
+    ]
+  }
+}

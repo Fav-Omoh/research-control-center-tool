@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+# Control-center commands from your Mac (until the UI exists).
+#   hub/rcc <cluster> status                 station, tasks, jobs, recent events
+#   hub/rcc <cluster> interval <minutes>     how often the station checks
+#   hub/rcc <cluster> start | stop | poke    run / stop the station, or check now
+#   hub/rcc <cluster> auth                   is Claude signed in there? (researchers can't start without it)
+#   hub/rcc <cluster> report <task> [role]   print a task's report (default: latest)
+#   hub/rcc <cluster> approve <task> [dir] [--allow-untested]  submit <task>/<dir>/job.sh (after setup/triage; system must be converged)
+#   hub/rcc <cluster> rerun <task> [dir]     submit a finished task's job.sh again
+#   hub/rcc <cluster> accept <task>          close a task waiting on you as done (no job, no researcher)
+#   hub/rcc <cluster> fetch <task>           copy reports + analysis/ to results/<task>/
+#   hub/rcc <cluster> inbox [--all]          tasks needing review or your action
+#   hub/rcc <cluster> context <task|dir>     compact summary of a calculation directory
+#   hub/rcc <cluster> new-task <draft> [--allow-untested]  create a task from hub/drafts/<draft>/
+#   hub/rcc <cluster> standards-sync         copy hub/lab/STANDARDS.md, systems/ and memory/cluster/ to the cluster
+#   hub/rcc <cluster> cancel <task> "<reason>"  stop a task's jobs (no triage follows; task becomes cancelled)
+#   hub/rcc <cluster> allow-untested <task>  the user's override: this task may run on an unconverged system
+#   hub/rcc <cluster> put-review <task>      upload results/<task>/REVIEW-labmaster.md
+#   hub/rcc <cluster> cif <cod-id> <draft> [file]  download + check a COD structure into a draft
+#   hub/rcc <cluster> cod-search "<formula>" [--sg "<space group>"]  COD entries + citation counts
+#   hub/rcc <cluster> view <task> [file]     open a task's structure in VESTA on this Mac
+#   hub/rcc <cluster> run <task> <role> "<instructions>"  follow-up researcher on an existing task
+#   hub/rcc <cluster> stop-frozen | keep-frozen <task>   answer a job the station flagged as frozen (the user only)
+#   hub/rcc lab item add|done|list ...       the lab master's open items (hub/board.py; no SSH)
+#   hub/rcc lab project|lit ...              projects and literature proposals (hub/projects.py)
+#   hub/rcc lab library list|show|add|tag|untag ...   the paper library (hub/library.py)
+#   hub/rcc <cluster> put-paper <task> <pid> copy a library PDF into the task's refs/ for its researchers
+# Needs an open SSH connection: run `ssh <cluster>` once in Terminal first (Duo).
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+[ -f "$HERE/site.env" ] && . "$HERE/site.env"   # this lab's owner, accounts and places (stays on this Mac)
+OWNER="${RCC_OWNER:-PI}"; OWNER="${OWNER//[\\\"]/}"     # who approves (no quotes or backslashes: it goes into JSON)
+CLUSTER="${1:?usage: hub/rcc <cluster> <command> ...}"
+CMD="${2:-status}"
+# The lab master never approves, reruns, accepts, cancels or overrides the standards, and creates tasks only in his
+# terminal session with the user: hub/labmaster marks his runs with RCC_LABMASTER (headless or terminal), and his guard
+# (hub/lab/guard.py) blocks these commands first. The user's own runs and the hub's don't have the mark.
+if [ -n "${RCC_LABMASTER:-}" ]; then
+  case "$CMD" in
+    approve|rerun|accept|cancel|allow-untested) refuse=1 ;;
+    new-task) [ "$RCC_LABMASTER" = terminal ] && refuse=0 || refuse=1 ;;
+    *) refuse=0 ;;
+  esac
+  if [ "$refuse" = 1 ]; then
+    echo "Not for the lab master: hub/rcc $CMD is $OWNER's (the desk's buttons, or hub/rcc in $OWNER's own Terminal)." >&2
+    exit 1
+  fi
+fi
+if [ "$CLUSTER" = lab ]; then           # lab-wide records on this Mac, no SSH
+  case "${2:-}" in
+    project|lit) exec python3 "$HERE/hub/projects.py" "${@:2}" ;;
+    library) exec python3 "$HERE/hub/library.py" "${@:3}" ;;
+    memory) exec python3 "$HERE/hub/memory.py" "${@:3}" ;;     # the lab's memory: agents suggest, the user decides
+    *) exec python3 "$HERE/hub/board.py" "${@:2}" ;;
+  esac
+fi
+[ -f "$HERE/site.env" ] || { echo "No site.env: copy site.example.env to site.env and fill it in." >&2; exit 1; }
+# The cluster's kit folder: RCC_KIT_<CLUSTER> in site.env (RCC_CLUSTERS lists the clusters).
+KIT_VAR="RCC_KIT_$(printf '%s' "$CLUSTER" | tr 'a-z-' 'A-Z_')"
+if [[ ! "$CLUSTER" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ -z "${!KIT_VAR:-}" ] \
+   || { [ -n "${RCC_CLUSTERS:-}" ] && [[ " $RCC_CLUSTERS " != *" $CLUSTER "* ]]; }; then
+  echo "Unknown cluster: $CLUSTER (site.env lists: ${RCC_CLUSTERS:-none})" >&2; exit 1
+fi
+RCC="${!KIT_VAR}"
+
+# Jobs run only within the lab standards: the task's system must be converged (or this is its
+# convergence task), unless the user overrides for this task. Prints why not; empty when it may run.
+standards_gate() {
+  ssh "$CLUSTER" "cat $RCC/tasks/$1/.rcc/task.json" 2>/dev/null | python3 "$HERE/hub/systems.py" task-gate 2>/dev/null \
+    || { echo "Couldn't read $1's task.json" >&2; exit 1; }
+}
+
+# A bare task number (BTO003, LAB012, or an older T013) means that task's folder, from the lab-wide ledger;
+# anything else is kept.
+full_task() {
+  if [[ "$1" =~ ^([A-Z]{2,5}[0-9]{3}|T[0-9]{3}[a-z]?)$ ]]; then
+    awk -F'\t' -v t="$1-" 'index($1, t) == 1 {print $1; found = 1; exit} END {if (!found) exit 1}' \
+      "$HERE/hub/lab/task-ids.txt" 2>/dev/null || echo "$1"
+  else
+    echo "$1"
+  fi
+}
+
+case "$CMD" in
+  cif|cod-search) ;;  # these only need the internet
+  *)
+    if ! ssh -O check "$CLUSTER" 2>/dev/null; then
+      echo "No open connection to $CLUSTER. Open Terminal and run: ssh $CLUSTER  (approve Duo)," >&2
+      echo "(connect to the cluster's VPN first if it needs one off campus)." >&2
+      exit 1
+    fi ;;
+esac
+
+case "$CMD" in
+  status|interval|start|stop|poke|auth)
+    ssh "$CLUSTER" "$RCC/bin/rcc-station ${*:2}" ;;
+  report)
+    task="$(full_task "${3:?task name}")"
+    role="${4:-}"
+    if [ -n "$role" ]; then
+      ssh "$CLUSTER" "cat $RCC/tasks/$task/REPORT-$role.md"
+    else
+      ssh "$CLUSTER" "cat \"\$(ls -t $RCC/tasks/$task/REPORT-*.md | head -1)\""
+    fi ;;
+  approve)
+    task="$(full_task "${3:?task name}")"
+    dir="."; allow=false
+    for a in "${@:4}"; do if [ "$a" = --allow-untested ]; then allow=true; else dir="$a"; fi; done
+    why="$(standards_gate "$task")"
+    if [ -n "$why" ] && [ "$allow" != true ]; then
+      echo "Not submitted: $why. To submit this task anyway: hub/rcc $CLUSTER approve $task $dir --allow-untested" >&2; exit 1
+    fi
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    printf '{"action": "submit", "task": "%s", "dir": "%s", "allow_untested": %s, "approved_by": "%s", "time": "%s"}\n' \
+      "$task" "$dir" "$allow" "$OWNER" "$stamp" | ssh "$CLUSTER" "cat > $RCC/run/inbox/$stamp-$task.json && touch $RCC/run/poke"
+    echo "Approved. The station submits it within a few seconds; check with: hub/rcc $CLUSTER status" ;;
+  rerun|accept)
+    # rerun: submit a finished task's job again (approve refuses that). accept: close a task as done.
+    task="$(full_task "${3:?task name}")"
+    dir="${4:-.}"
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    action="$2"; [ "$action" = rerun ] || dir="."
+    if [ "$action" = rerun ]; then
+      why="$(standards_gate "$task")"
+      [ -z "$why" ] || { echo "Not resubmitted: $why. Keep the task first (hub/rcc $CLUSTER allow-untested $task), then rerun." >&2; exit 1; }
+    fi
+    printf '{"action": "%s", "task": "%s", "dir": "%s", "approved_by": "%s", "time": "%s"}\n' \
+      "$action" "$task" "$dir" "$OWNER" "$stamp" | ssh "$CLUSTER" "cat > $RCC/run/inbox/$stamp-$task.json && touch $RCC/run/poke"
+    [ "$action" = rerun ] && echo "Rerun requested; the station resubmits it within a few seconds." \
+                          || echo "Accepted; the station marks $task done within a few seconds." ;;
+  fetch)
+    task="$(full_task "${3:?task name}")"
+    mkdir -p "$HERE/results/$task"
+    rsync -a --include='REPORT-*.md' --include='REVIEW-*.md' --include='analysis/***' --exclude='*' \
+      "$CLUSTER:$RCC/tasks/$task/" "$HERE/results/$task/"
+    echo "Copied to results/$task/:"
+    ls -R "$HERE/results/$task" ;;
+  inbox)
+    ssh "$CLUSTER" "$RCC/bin/rcc-station inbox ${*:3}" ;;
+  context)
+    target="$(full_task "${3:?task name or directory}")"
+    case "$target" in /*|"~"*) ;; *) target="$RCC/tasks/$target" ;; esac
+    ssh "$CLUSTER" "$RCC/bin/rcc-context $target" ;;
+  new-task)
+    python3 "$HERE/hub/push_task.py" "$CLUSTER" "$RCC" "${3:?draft name}" "${@:4}" ;;
+  put-paper)
+    task="$(full_task "${3:?task name}")"; pid="${4:?library paper id}"
+    pdf="$HERE/hub/library/papers/$pid.pdf"
+    [ -f "$pdf" ] || { echo "No PDF for $pid in the library ($OWNER uploads it)." >&2; exit 1; }
+    ssh "$CLUSTER" "mkdir -p $RCC/tasks/$task/refs"
+    scp -q "$pdf" "$CLUSTER:$RCC/tasks/$task/refs/$pid.pdf"
+    echo "Copied to $task/refs/$pid.pdf; researchers read it with the Read tool." ;;
+  put-review)
+    task="$(full_task "${3:?task name}")"
+    scp -q "$HERE/results/$task/REVIEW-labmaster.md" "$CLUSTER:$RCC/tasks/$task/REVIEW-labmaster.md"
+    echo "Review uploaded to $task." ;;
+  cif)
+    python3 "$HERE/hub/cif_tool.py" "${3:?COD id}" "$HERE/hub/drafts/${4:?draft name}" ${5:+"$5"} ;;
+  run)
+    task="$(full_task "${3:?task name}")"; role="${4:?role}"; text="${5:?instructions}"
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    # Who asked, for the step's record: the lab master's own runs (report-only fixes, by his role) set RCC_LABMASTER,
+    # and the desk keeps showing his card's choices while they run (2026-12-07: LAB024's vanished).
+    by="$OWNER via the hub"; [ -n "${RCC_LABMASTER:-}" ] && by="the lab master via the hub"
+    python3 -c 'import json,sys; print(json.dumps({"action": "run", "task": sys.argv[1], "role": sys.argv[2], "instructions": sys.argv[3], "requested_by": sys.argv[4]}))' \
+      "$task" "$role" "$text" "$by" | ssh "$CLUSTER" "cat > $RCC/run/inbox/$stamp-run-$task.json && touch $RCC/run/poke"
+    echo "Queued a follow-up $role researcher on $task." ;;
+  cod-search)
+    python3 "$HERE/hub/cod_search.py" "${@:3}" ;;
+  allow-untested)
+    # The user lets this task run on a system that isn't converged (records untested_system_ok in task.json).
+    task="$(full_task "${3:?task name}")"
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    printf '{"action": "allow_untested", "task": "%s", "approved_by": "%s", "time": "%s"}\n' "$task" "$OWNER" "$stamp" \
+      | ssh "$CLUSTER" "cat > $RCC/run/inbox/$stamp-allow-$task.json && touch $RCC/run/poke"
+    echo "Recorded: $task may run on its untested system." ;;
+  cancel)
+    # Stops the task's running and pending jobs; the station starts no triage and marks the task cancelled.
+    task="$(full_task "${3:?task name}")"; reason="${4:-}"
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    python3 -c 'import json,sys; print(json.dumps({"action": "cancel", "task": sys.argv[1], "reason": sys.argv[2], "approved_by": sys.argv[4], "time": sys.argv[3]}))' \
+      "$task" "$reason" "$stamp" "$OWNER" | ssh "$CLUSTER" "cat > $RCC/run/inbox/$stamp-cancel-$task.json && touch $RCC/run/poke"
+    # Wait (up to a minute) for the station's answer, so the desk shows what really happened.
+    name="$stamp-cancel-$task.json"
+    out="$(ssh "$CLUSTER" "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        if [ -f $RCC/run/inbox/done/$name ]; then echo done; grep -F '\"$task\"' $RCC/run/events.jsonl | grep -F '\"type\": \"cancelled\"' | tail -n 1; exit 0; fi
+        if [ -f $RCC/run/inbox/failed/$name ]; then echo failed; grep -F '\"$task\"' $RCC/run/events.jsonl | grep -F '\"type\": \"error\"' | tail -n 1; exit 0; fi
+        sleep 5; done; echo pending")"
+    python3 "$HERE/hub/cancel_verdict.py" "$task" "$CLUSTER" "$out" ;;
+  recheck)
+    # The station checks the task's last jobs again (its check broke, or the task is stuck at "job running").
+    task="$(full_task "${3:?task name}")"
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    printf '{"action": "recheck", "task": "%s", "approved_by": "%s", "time": "%s"}\n' "$task" "$OWNER" "$stamp" \
+      | ssh "$CLUSTER" "cat > $RCC/run/inbox/$stamp-recheck-$task.json && touch $RCC/run/poke"
+    echo "Asked the station to check $task's last jobs again." ;;
+  stop-frozen|keep-frozen)
+    # A job the station flagged as frozen (an OOM kill in its log, or nothing written for hours): stop only that
+    # job (the next check routes the task to triage as after any failure), or let it run and stop flagging it.
+    task="$(full_task "${3:?task name}")"
+    action="${2/-/_}"
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    printf '{"action": "%s", "task": "%s", "approved_by": "%s", "time": "%s"}\n' "$action" "$task" "$OWNER" "$stamp" \
+      | ssh "$CLUSTER" "cat > $RCC/run/inbox/$stamp-$action-$task.json && touch $RCC/run/poke"
+    [ "$action" = stop_frozen ] && echo "Asked the station to stop $task's frozen job; triage follows." \
+                                || echo "The station lets $task's job run and stops flagging it." ;;
+  standards-sync)
+    # Researchers read rcc/config/standards.md and config/systems/<slug>.md (rcc-run adds them to their prompt).
+    ssh "$CLUSTER" "mkdir -p $RCC/config/systems"
+    [ -f "$HERE/hub/lab/STANDARDS.md" ] && rsync -a "$HERE/hub/lab/STANDARDS.md" "$CLUSTER:$RCC/config/standards.md"
+    mkdir -p "$HERE/hub/lab/systems"                                      # a new lab has no system pages yet
+    rsync -a --include='*.md' --exclude='*' "$HERE/hub/lab/systems/" "$CLUSTER:$RCC/config/systems/"
+    # The lab's memory for researchers (hub/memory.py keeps the copy): --delete only in config/memory/, so an
+    # archived fact leaves the cluster too.
+    if [ -d "$HERE/hub/lab/memory/cluster" ]; then
+      rsync -a --delete "$HERE/hub/lab/memory/cluster/" "$CLUSTER:$RCC/config/memory/"
+    fi
+    echo "Standards, system pages and the researchers' memory copied to $CLUSTER." ;;
+  view)
+    task="$(full_task "${3:?task name}")"
+    file="${4:-POSCAR}"
+    case "$file" in *POTCAR*) echo "POTCARs never leave the cluster." >&2; exit 1 ;; esac
+    mkdir -p "$HERE/results/$task"
+    local_name="$task-$(echo "$file" | tr '/' '_')"
+    case "$file" in *.cif) ;; *) local_name="$local_name.vasp" ;; esac
+    scp -q "$CLUSTER:$RCC/tasks/$task/$file" "$HERE/results/$task/$local_name"
+    open -a VESTA "$HERE/results/$task/$local_name"
+    echo "Opened results/$task/$local_name in VESTA." ;;
+  *)
+    sed -n '2,/^# Needs an open/p' "$0"; exit 1 ;;
+esac

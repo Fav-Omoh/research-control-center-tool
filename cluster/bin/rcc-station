@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Control the station on this cluster.
+#   rcc-station start | stop | status | once | poke | interval <minutes> | inbox [--all] | auth
+set -euo pipefail
+RCC_HOME="$(cd "$(dirname "$0")/.." && pwd -P)"
+RCC_STATION_PYTHON="python3"
+[ -f "$RCC_HOME/config/local.env" ] && . "$RCC_HOME/config/local.env"
+STATION=("$RCC_STATION_PYTHON" "$RCC_HOME/station/station.py")
+RUN="$RCC_HOME/run"
+mkdir -p "$RUN"
+
+case "${1:-status}" in
+  start)
+    nohup setsid "${STATION[@]}" run >> "$RUN/station.out" 2>&1 < /dev/null &
+    sleep 2
+    "${STATION[@]}" status --events 3 ;;
+  stop)
+    touch "$RUN/stop"
+    echo "Stop requested; the station exits within a few seconds." ;;
+  poke)
+    touch "$RUN/poke"
+    echo "The station will run a check now instead of waiting for the next interval." ;;
+  status|once|interval|inbox|json|auth)
+    "${STATION[@]}" "$@" ;;
+  *)
+    echo "usage: rcc-station start|stop|status|once|poke|interval <minutes>" >&2; exit 1 ;;
+esac

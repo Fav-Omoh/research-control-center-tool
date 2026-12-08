@@ -1,0 +1,1 @@
+{"source": "synthetic noncollinear test", "unit": "Bohr magneton", "kind": "noncollinear", "total": [0.3, 0.2, 0.7], "atoms": [{"atom": 2, "element": "Ti", "magn": [0.3, 0.2, 0.9], "poscar_index": 2}, {"atom": 3, "element": "O", "magn": [-0.05, 0.0, -0.1], "poscar_index": 3}]}

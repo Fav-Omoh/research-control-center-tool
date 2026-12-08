@@ -1,0 +1,61 @@
+{
+  "permissions": {
+    "allow": [
+      "Read",
+      "Glob",
+      "Write",
+      "Edit",
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(grep:*)",
+      "Bash(find:*)",
+      "Bash(wc:*)",
+      "Bash(du:*)",
+      "Bash(stat:*)",
+      "Bash(file:*)",
+      "Bash(diff:*)",
+      "Bash(pwd)",
+      "Bash(date)",
+      "Bash(squeue:*)",
+      "Bash(sacct:*)",
+      "Bash(sinfo:*)",
+      "Bash(module:*)",
+      "Bash(rcc-py:*)",
+      "Bash(rcc-potcar:*)",
+      "Bash(rcc-usage:*)",
+      "Bash(rcc-structure:*)",
+      "Bash(rcc-upf:*)",
+      "Bash(cp:*)",
+      "Bash(bash -n:*)", "Bash(getquota:*)", "Bash(quota:*)", "Bash(lfs quota:*)"
+    ],
+    "deny": [
+      "Grep",
+      "WebFetch",
+      "WebSearch",
+      "Agent",
+      "Task",
+      "NotebookEdit",
+      "Bash(rm:*)",
+      "Bash(sbatch:*)",
+      "Bash(scancel:*)",
+      "Bash(srun:*)",
+      "Bash(salloc:*)",
+      "Bash(mpirun:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read|Write|Edit|MultiEdit|NotebookEdit|Bash|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$RCC_HOME/hooks/guard.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

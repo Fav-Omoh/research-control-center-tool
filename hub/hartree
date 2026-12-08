@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Hartree, the literature researcher (Opus): one thread per reading list, talked through with the user.
+#   hub/hartree turn <L###> "<message>"   one turn of a list's thread, resumed (the hub starts these)
+#   hub/hartree "<what you're looking for>"   from a terminal: a new list, searched at once, and his answer
+#   hub/hartree note <pid>                 his note on a library PDF, hub/library/notes/<pid>.md (the hub starts these)
+# Hartree searches OpenAlex, Semantic Scholar and arXiv through hub/lit (his only tool), checks every paper with
+# Crossref or arXiv, and keeps the list: why each paper is there, revisions in place with a change log. On a list
+# he doesn't read or summarize the papers; a library note is the one place he does. Lists hub/literature/L###-slug/ (list.json, thread.json), notebooks/literature/;
+# the threads are kept by hub/readinglists.py. RCC_LIT_DIR moves the data for a test.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$HERE"
+OWNER="$(python3 hub/site_config.py get RCC_OWNER)"   # the lab's owner (site.env), as the prompts name them
+LIT="${RCC_LIT_DIR:-$HERE/hub/literature}"
+ROLE=hub/literature
+case "${1:-}" in
+  turn) ;;
+  note)                 # hub/hartree note <pid>: his note on one library PDF (2026-12-06: moved from the lab master)
+    pid="${2:?paper id}"; pdf="hub/library/papers/$pid.pdf"
+    [ -f "$pdf" ] || { echo "No PDF $pdf" >&2; exit 1; }
+    mkdir -p "$LIT/logs" hub/library/notes
+    record="$(python3 hub/library.py show "$pid" | tr '\n' ' ')"
+    where="$(python3 - "$pid" <<'EOF'
+import sys
+sys.path.insert(0, "hub")
+import library, projects
+idx = projects.load_index()["projects"]
+mine = [s for s in library.get(sys.argv[1]).get("projects") or [] if s in idx]
+print("Filed under: " + ("; ".join("{} ({}: {})".format(s, idx[s].get("title", ""), idx[s].get("goal", "")) for s in mine) or "none") +
+      ". The lab's other active projects: " + ("; ".join("{} ({})".format(s, p.get("title", "")) for s, p in idx.items()
+                                                       if s not in mine and p.get("status") == "active") or "none") + ".")
+EOF
+)"
+    python3 hub/site_config.py render "$ROLE/ROLE.md" cluster/config/roles/writing.md > "$LIT/.note-prompt.md"
+    python3 -c 'import json,sys,time; json.dump({"activity": "reading", "paper": sys.argv[2], "title": sys.argv[3], "pid": int(sys.argv[4]),
+                "since": time.strftime("%Y-%m-%dT%H:%M:%S")}, open(sys.argv[1], "w"))' \
+      "$LIT/activity.json" "$pid" "$(python3 -c 'import sys; sys.path.insert(0, "hub"); import library; print(library.get(sys.argv[1]).get("title") or sys.argv[1])' "$pid")" $$
+    trap 'python3 -c "import json,os,sys; p=sys.argv[1]; a=json.load(open(p)) if os.path.isfile(p) else {}; a.get(\"pid\") == int(sys.argv[2]) and os.remove(p)" "$LIT/activity.json" $$ || true' EXIT
+    export RCC_NOTE_PAPER="$pid" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1   # guard.py: Write only this paper's note
+    log="$LIT/logs/$(date +%Y%m%d-%H%M%S)-note.jsonl"
+    claude -p "Note mode (headless, so you can't ask questions). $OWNER keeps this paper in the lab's library and wants your note on it: the one time you read a paper whole and say what it found. Read the paper $pdf once: the Read tool reads PDFs with its pages parameter, at most 20 pages per call; skip the reference list and supplementary pages unless a value you need is only there. Its library record: $record. Projects: $where Write hub/library/notes/$pid.md with the Write tool (if it already exists, Read it first, then replace it). $OWNER, Fock and the lab master read it, $OWNER to cross-reference after reading the paper and the lab master when planning calculations, so keep it exact and point to where things are. Use this shape:
+# <title>
+<First author et al. Year, Venue, DOI>
+## In one paragraph
+What the paper set out to do and what it found.
+## What they did
+The systems and structures; for calculations the code, functional, +U, dispersion, pseudopotentials, cutoffs, k-points and cell sizes; for experiments the technique, sample and conditions.
+## Key values
+A table: Quantity | Value | Conditions | Where (section, table or figure). Copy numbers exactly as printed, with units.
+## Methods we could reuse
+## Open problems they name
+## For our projects
+One line per project the paper is filed under: how it bears on that project's goal. If it has none, say which of the lab's projects it could serve.
+Use only what the paper says; mark anything you infer as your inference. End with one line: the note's path." \
+      --model claude-opus-5-5 --effort medium --settings "$ROLE/settings.json" --append-system-prompt-file "$LIT/.note-prompt.md" \
+      --system-prompt-snapshot off --tools "Read,Write" --strict-mcp-config --disable-slash-commands --max-turns 25 \
+      --output-format stream-json --verbose < /dev/null > "$log" 2> "$log.err" || true
+    python3 hub/library.py noted "$pid"
+    exit ;;
+  ""|-*) sed -n '2,5p' "$0" >&2; exit 1 ;;
+  *)                                                    # a terminal request: list, one turn, his answer
+    lid="$(python3 hub/readinglists.py new "$1")"
+    "$0" turn "$lid" "$(python3 hub/readinglists.py take "$lid")"
+    python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("reply", ""))' "$LIT/$lid/list.json"
+    echo "(reading list: notebooks/html/literature/$lid.html · thread: python3 hub/readinglists.py show ${lid:0:4})"
+    exit 0 ;;
+esac
+lid="$(python3 hub/readinglists.py session "${2:?list}" > /dev/null && basename "$(ls -d "$LIT/${2:0:4}"-*)")"
+msg="${3:?message}"
+mkdir -p "$LIT/logs"
+# His prompt: the role, the user's writing rule, the lab's memory kept for him (facts naming him) and the lab's reading lists,
+# rendered fresh every turn (no snapshot), so edits reach old lists too.
+project="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("project") or "")' "$LIT/$lid/list.json" 2>/dev/null || true)"
+facts="$(python3 hub/memory.py index --for hartree ${project:+--project "$project"} 2>/dev/null || true)"
+{
+  python3 hub/site_config.py render "$ROLE/ROLE.md" cluster/config/roles/writing.md
+  printf "\n# The lab's memory, kept for you (hub/lit memory <name>)\n\n%s\n" "${facts:-No facts for you yet.}"
+  printf "\n# The lab's reading lists (hub/lit show --list L###)\n\n"
+  python3 hub/lit lists --list "$lid" 2>/dev/null || echo "Couldn't list them; try hub/lit lists."
+} > "$LIT/.system-prompt.md"
+python3 hub/memory.py seen --by hartree ${project:+--project "$project"} > /dev/null 2>&1 || true   # for "archive?"
+ARGS=(--model claude-opus-5-5 --effort high --settings "$ROLE/settings.json" --append-system-prompt-file "$LIT/.system-prompt.md"
+      --system-prompt-snapshot off --tools "Bash,Read" --strict-mcp-config --disable-slash-commands --max-turns 50
+      --output-format stream-json --verbose --include-partial-messages)
+export RCC_LIT_LIST="$lid" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1   # hub/lit works on this list only
+
+python3 hub/readinglists.py begin "$lid" $$                    # the office shows him at work
+trap 'python3 hub/readinglists.py end "$lid"' EXIT
+
+# One headless run, streamed: hub/readinglists.py keeps thread.part current (the window shows the reply as he writes).
+turn() {
+  local log="$LIT/logs/$(date +%Y%m%d-%H%M%S)-${lid:0:4}.jsonl"
+  claude -p "$1" "${ARGS[@]}" "${@:2}" < /dev/null 2> "$log.err" | python3 hub/readinglists.py stream "$lid" > "$log" || true
+  python3 hub/readinglists.py finish "$lid" "$log" "$log.err"
+}
+session="$(python3 hub/readinglists.py session "$lid")"
+if [ -n "$session" ]; then
+  turn "$msg" --resume "$session" || { [ $? -eq 3 ] && turn "$(python3 hub/readinglists.py recap "$lid" "$msg" --gone)"; }
+else
+  turn "$(python3 hub/readinglists.py recap "$lid" "$msg")"
+fi

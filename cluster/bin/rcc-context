@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Print a "context pack" for a template calculation directory, as markdown. The hub appends it
+# to a new task's BRIEF.md so researchers start with the facts instead of exploring.
+#   rcc-context <dir>
+# Shows small input files, POTCAR identity lines (never contents), whether the job.sh module
+# still exists, and whether the run converged. Quantum ESPRESSO folders: each input (namelists and cards,
+# positions cut after 30 atoms), pseudopotential identity lines (rcc-upf) and the station's check of the outputs.
+set -euo pipefail
+RCC_HOME="$(cd "$(dirname "$0")/.." && pwd -P)"
+RCC_STATION_PYTHON="python3"
+[ -f "$RCC_HOME/config/local.env" ] && . "$RCC_HOME/config/local.env"
+dir="$(cd "$1" && pwd -P)"
+show() {  # show <file> [lines]
+  local f="$dir/$1"
+  [ -f "$f" ] || return 0
+  if [ "$(stat -c %s "$f")" -gt 20000 ]; then echo "_$1 is larger than 20 kB; not included._"; return 0; fi
+  printf '\n**%s**\n```\n' "$1"
+  if [ -n "${2:-}" ]; then head -n "$2" "$f"; else cat "$f"; fi
+  printf '```\n'
+}
+
+echo "### Context pack: \`$dir\`"
+echo "_Collected by the hub on $(date +%Y-%m-%d). You don't need to re-read these files._"
+echo
+echo "Files: $(ls "$dir" | tr '\n' ' ')"
+show INCAR
+show KPOINTS
+show POSCAR 30
+qe=()
+for f in "$dir"/*.in "$dir"/*.win; do
+  [ -f "$f" ] && grep -qiE '^[[:space:]]*&[a-z]|^[[:space:]]*BEGIN_PATH_INPUT|^[[:space:]]*num_wann' "$f" && qe+=("$f")
+done
+for f in ${qe[@]+"${qe[@]}"}; do                           # QE inputs: ATOMIC_POSITIONS cut after 30 atoms
+  if [ "$(stat -c %s "$f")" -gt 60000 ]; then echo "_$(basename "$f") is larger than 60 kB; not included._"; continue; fi
+  printf '\n**%s**\n```\n' "$(basename "$f")"
+  awk 'toupper($1) ~ /^ATOMIC_POSITIONS/ {pos=1; n=0; print; next}
+       pos && (NF == 0 || toupper($1) ~ /^(K_POINTS|CELL_PARAMETERS|HUBBARD|OCCUPATIONS|CONSTRAINTS|ATOMIC_|ADDITIONAL_K|LAST_IMAGE|INTERMEDIATE_IMAGE|END_POSITIONS|SOLVENTS|TOTAL_CHARGE)/) {
+         if (n > 30) print "... (" n - 30 " more atoms)"; pos=0 }
+       pos {n++; if (n <= 30) print; next}
+       {print}
+       END {if (pos && n > 30) print "... (" n - 30 " more atoms)"}' "$f"
+  printf '```\n'
+done
+show job.sh
+if [ -f "$dir/POTCAR" ]; then
+  printf '\n**POTCAR identity**\n```\n%s\n```\n' "$(grep TITEL "$dir/POTCAR")"
+fi
+if [ -f "$dir/job.sh" ]; then
+  # Load the whole line in the job's order, as job.sh does: on Expanse gcc/openmpi only exist after cpu/<ver>.
+  mods="$(sed -n 's/.*module load \([^;]*\).*/\1/p' "$dir/job.sh" | tr '\n' ' ')"
+  if [ -n "${mods// /}" ]; then
+    # One at a time, so a single bad module doesn't hide the rest (Lmod rejects a whole failing load line).
+    loaded="$(bash -lc "module purge >/dev/null 2>&1; for m in $mods; do module load \$m >/dev/null 2>&1; done; module -t list 2>&1")"
+    missing=""
+    for m in $mods; do
+      printf '%s\n' "$loaded" | grep -q "^$m\(/\|$\)" || missing="$missing $m"
+    done
+    echo
+    if [ -z "$missing" ]; then
+      echo "Modules: all load in the job's order ($mods)."
+    else
+      for m in $missing; do
+        echo "Module \`$m\`: **does not load on this cluster** (tried in the job's order). Versions:"
+        bash -lc "module -t spider ${m%%/*} 2>&1" | grep "^ *${m%%/*}/" | sed 's/^ */  - /' | head -12
+      done
+    fi
+  fi
+fi
+if [ -f "$dir/OUTCAR" ]; then
+  echo
+  echo "Convergence markers in OUTCAR: EDIFF reached $(grep -c 'aborting loop because EDIFF is reached' "$dir/OUTCAR") time(s); ionic 'reached required accuracy': $(grep -c 'reached required accuracy' "$dir/OUTCAR"); finished: $(grep -c 'General timing' "$dir/OUTCAR")."
+fi
+if [ ${#qe[@]} -gt 0 ]; then
+  export RCC_SSSP_PBE="${RCC_SSSP_PBE:-}" RCC_SSSP_PBESOL="${RCC_SSSP_PBESOL:-}"
+  seen=""
+  for f in "${qe[@]}"; do                                  # pseudopotentials of each distinct ATOMIC_SPECIES card
+    grep -qi '^[[:space:]]*ATOMIC_SPECIES' "$f" || continue
+    key="$(sed -n '/ATOMIC_SPECIES/I,/^[[:space:]]*$/p' "$f" | md5sum | cut -c1-12)"
+    case " $seen " in *" $key "*) continue ;; esac
+    seen="$seen $key"
+    printf '\n**Pseudopotentials (%s)**\n```\n' "$(basename "$f")"
+    "$RCC_STATION_PYTHON" "$RCC_HOME/station/qe_io.py" upf "$f" 2>&1 | head -20 || true
+    printf '```\n'
+  done
+  if ls "$dir"/*.out >/dev/null 2>&1 || ls "$dir"/*.wout >/dev/null 2>&1; then
+    echo
+    echo "Station check of the QE outputs: $("$RCC_STATION_PYTHON" "$RCC_HOME/station/vasp_check.py" "$dir" 2>&1 | head -c 1500)"
+  fi
+fi

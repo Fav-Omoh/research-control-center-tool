@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- A deck laid out for printing (PDF export): one 16:9 page per slide. ?id=<deck id>. hub/export.py prints it. -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>printing…</title>
+  <script type="importmap">
+    { "imports": {
+        "three": "/ui/vendor/three/build/three.module.js",
+        "three/addons/": "/ui/vendor/three/examples/jsm/" } }
+  </script>
+</head>
+<body>
+  <div id="deck"></div>
+  <script type="module">
+    import { startMath } from "/ui/math.js?v=20261207a"; startMath();
+    import { renderPrint } from "./deck.js?v=20261207a";
+    renderPrint(document.getElementById("deck"), new URLSearchParams(location.search).get("id"));
+  </script>
+</body>
+</html>

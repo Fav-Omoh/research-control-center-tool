@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Research Control Center</title>
+  <style>
+    :root { --panel: 300px; --ink: #1f2530; --muted: #5b6475; --gold: #d9a93b; }
+    html, body { margin: 0; height: 100%; overflow: hidden;
+                 font-family: -apple-system, "Inter", "Helvetica Neue", sans-serif; color: var(--ink); }
+    body { background: linear-gradient(180deg, #8ec5e8 0%, #c9e3f0 55%, #f3e6cf 100%); }
+    /* Night (the Mac in Dark mode; ui/office.js sets body.night): the sky fades to night, with a moon and stars. */
+    body::before { content: ""; position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity 3s ease;
+                   background: radial-gradient(circle at 27% 12%, #fbf3d5 0 19px, rgba(251,243,213,.14) 20px 42px, transparent 44px),
+                               var(--stars, none) center top / cover no-repeat,
+                               linear-gradient(180deg, #070f29 0%, #15234a 50%, #34375a 82%, #4a4562 100%); }
+    body.night::before { opacity: 1; }
+    #scene { position: absolute; inset: 0; }   /* the whole window: the panel floats over its right side (ui/office.js shifts the view) */
+    #elevator { position: absolute; top: 18px; left: 18px; display: flex; flex-direction: column; gap: 6px; z-index: 3; }
+    #elevator button { font: 600 13px/1 inherit; padding: 9px 13px; border: 0; border-radius: 8px;
+                       background: rgba(31,37,48,.78); color: #eef2f7; cursor: pointer; text-align: left; }
+    #elevator button.active { background: #fff; color: var(--ink); box-shadow: 0 2px 10px rgba(0,0,0,.18); }
+    #elevator .gap { height: 8px; }
+    #elevator .reset-view { margin-top: 8px; font-weight: 500; }
+    #scene { cursor: grab; } #scene.turning { cursor: grabbing; }
+    body.panel-min { --panel: 0px; }
+    body.panel-min #panel { transform: translateX(100%); box-shadow: none; }
+    #panel-toggle { position: absolute; top: 14px; right: 22px; z-index: 4; border: 0; border-radius: 7px; cursor: pointer;
+                    background: #e6eaf1; color: var(--ink); font: 600 15px/1 inherit; padding: 5px 9px; }
+    body.panel-min #panel-toggle { right: 14px; padding: 9px 13px; font-size: 13px; background: rgba(31,37,48,.78); color: #eef2f7; }
+    #panel-toggle .count { background: #ef5b5b; color: #fff; border-radius: 9px; padding: 1px 6px; margin-left: 6px; font-size: 11px; }
+    /* The panel ends where its content ends (2026-12-05: "too much whitespace"), so the office shows below it. */
+    #panel { position: absolute; top: 0; right: 0; max-height: 100%; width: var(--panel); overflow-y: auto; z-index: 3; transition: transform .2s ease;
+             background: rgba(250,251,253,.95); box-shadow: -6px 0 24px rgba(0,0,0,.12); padding: 16px 14px 0;
+             box-sizing: border-box; font-size: 13px; border-bottom-left-radius: 12px; }
+    body.panel-min #panel { --panel: 300px; }
+    /* Settings (2026-12-05: they were buttons on the left): emoji toggles at the panel's foot, dim when off. */
+    #panel .settings { position: sticky; bottom: 0; display: flex; align-items: center; gap: 2px; margin: 0 -14px; padding: 6px 12px 8px;
+                       border-top: 1px solid #e6e9ef; background: rgba(250,251,253,.98); }
+    #panel .set-ico { all: unset; cursor: pointer; width: 27px; height: 25px; border-radius: 7px; font-size: 15px; line-height: 25px;
+                      text-align: center; transition: background .15s, opacity .15s; }
+    #panel .set-ico:hover { background: #e3e8f0; }
+    #panel .set-ico.off { opacity: .35; filter: grayscale(1); }
+    #panel .set-note { margin-left: 6px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #panel h1 { font-size: 16px; margin: 0 0 2px; }
+    #panel .hdr { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; padding-right: 34px; }   /* the time beside the name */
+    #panel .hdr h1 { margin: 0; }
+    #panel .hdr .live { font-size: 12px; color: var(--muted); }
+    #panel .hdr + .sub { margin: 3px 0 8px; }
+    #panel .hdr .live.hot { color: #d9463e; font-weight: 700; }   /* the state is over 3 minutes old */
+    /* The header's icon row: one button per window or page (the name shows on hover), counts as corner badges.
+       Claude's usage sits at the end of the line with the time. */
+    #panel .hd-bar { display: flex; align-items: center; gap: 2px; margin: 7px 0 9px; flex-wrap: wrap; }
+    #panel .hd-ico { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 25px; height: 25px;
+                     border-radius: 7px; font-size: 14px; line-height: 1; text-decoration: none; transition: background .15s; }
+    #panel .hd-ico:hover { background: #e3e8f0; }
+    #panel .hd-badge { position: absolute; top: -5px; right: -6px; min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box;
+                       border-radius: 8px; background: #2563eb; color: #fff; font: 700 9.5px/15px -apple-system, sans-serif; text-align: center;
+                       pointer-events: none; }
+    #panel .hdr .us-chip { margin-left: auto; font-size: 11.5px; text-decoration: none; padding: 4px 7px; border-radius: 7px; background: #eef1f6; }
+    #panel h2 { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 20px 0 8px; }
+    #panel .card { background: #fff; border-radius: 8px; padding: 9px 11px; margin-bottom: 7px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    #panel .card small, #panel .sub { color: var(--muted); display: block; margin-top: 2px; }
+    #panel code { font: 11px/1.4 ui-monospace, Menlo, monospace; background: #eef1f6; padding: 2px 5px; border-radius: 4px;
+                  display: inline-block; margin-top: 5px; word-break: break-all; }
+    #panel .row { display: flex; align-items: center; gap: 8px; padding: 5px 0; cursor: pointer; border-bottom: 1px solid #eef0f4; }
+    #panel .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+    #panel .empty { color: var(--muted); font-style: italic; }
+    #panel .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    #panel .actions button, #panel .reply button { font: 600 12px/1 inherit; border: 0; border-radius: 6px; padding: 7px 10px; cursor: pointer;
+                                                   background: #e8ecf2; color: var(--ink); }
+    #panel .actions button.primary { background: #2563eb; color: #fff; }
+    #panel .actions button:disabled { opacity: .5; cursor: default; }
+    #panel .reply { margin-top: 8px; }
+    #panel .reply textarea { width: 100%; box-sizing: border-box; min-height: 64px; font: 12px/1.4 -apple-system, "Inter", "Helvetica Neue", sans-serif; border: 1px solid #d6dbe4;
+                             border-radius: 6px; padding: 6px; resize: vertical; }
+    #panel .details { margin-top: 8px; padding-top: 8px; border-top: 1px solid #eef0f4; max-height: 420px; overflow: auto;
+                      font-size: 12px; line-height: 1.45; }
+    #panel .details h3 { font-size: 12px; margin: 10px 0 4px; }
+    #panel .details table { border-collapse: collapse; font-size: 11px; margin: 4px 0; }
+    #panel .details td { border: 1px solid #e3e7ee; padding: 2px 4px; vertical-align: top; }
+    #panel .details .chip { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .06em; color: #fff;
+                            background: #5b6475; border-radius: 3px; padding: 1px 5px; margin: 6px 0 2px; }
+    #panel .toast { position: sticky; top: -18px; margin: -18px -18px 10px; padding: 9px 18px; font-size: 12px; color: #fff;
+                    background: #2f7d4f; display: none; }
+    #panel .toast.bad { background: #b3413b; }
+    #panel .lit { padding: 5px 0; border-bottom: 1px solid #eef0f4; }
+    #panel .card.drop { outline: 2px dashed #2563eb; outline-offset: -3px; background: #f3f7ff; }
+    #panel .lit:last-of-type { border-bottom: 0; }
+    #panel .badge { display: inline-block; font-size: 10px; font-weight: 700; color: #fff; background: #2563eb;
+                    border-radius: 3px; padding: 0 5px; margin-left: 4px; vertical-align: 1px; }
+    /* Collapsible sections: the header line carries a one-line summary. */
+    #panel h1 + .sub { margin-bottom: 8px; }
+    #panel .sec { border-top: 1px solid #e6e9ef; }
+    #panel .sec-h { all: unset; box-sizing: border-box; display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 8px 0 7px;
+                    cursor: pointer; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+    #panel .sec-h:hover { color: var(--ink); }
+    #panel .sec-h .caret { display: inline-block; width: 9px; font-size: 9px; transition: transform .15s; }
+    #panel .sec.open .sec-h .caret { transform: rotate(90deg); }
+    #panel .sec-meta { margin-left: auto; font-weight: 500; letter-spacing: 0; text-transform: none; max-width: 62%;
+                       text-align: right; line-height: 1.35; }   /* wraps instead of cutting off ("4 for you", 2026-12-06) */
+    #panel .hot { color: #d9463e; font-weight: 700; }
+    #panel .row .err { display: block; }
+    #panel .lab-queue { margin: 6px 0 2px; }
+    #panel .lab-queue ol { margin: 3px 0 0 18px; padding: 0; }
+    #panel .lab-queue li { margin: 2px 0; font-size: 12px; line-height: 1.35; }
+    #panel .lab-queue .when { color: var(--muted); font-size: 11px; white-space: nowrap; }
+    #panel .row button.mini { font: 600 11px/1.4 inherit; padding: 1px 8px; margin-top: 3px; border-radius: 6px; border: 1px solid #c9ced8;
+                              background: #fff; color: var(--ink); cursor: pointer; }
+    #panel .err { color: #b3413b; font-size: 12px; margin-top: 4px; }
+    #panel .warn-text { color: #b45309; }
+    #panel .us-chip { font-weight: 600; } #panel .us-chip.ok { color: #127a75; } #panel .us-chip.warn { color: #b7791f; } #panel .us-chip.hot { color: #b42318; }
+    /* Desk cards: point first, pictures, verdict, one-click decisions; the full record folds away. */
+    #panel .deskcard { padding: 11px 12px; }
+    #panel .dc-head { font-size: 13.5px; }
+    #panel .dc-ms { font-size: 11px; color: #2f7d4f; font-weight: 600; margin-top: 2px; }
+    #panel .dc-why { color: var(--muted); margin-top: 4px; }
+    #panel .dc-result { font-weight: 600; margin-top: 6px; font-size: 13.5px; line-height: 1.35; }
+    #panel .dc-visuals { display: flex; gap: 8px; margin-top: 8px; }
+    #panel .dc-visuals figure { margin: 0; flex: 1; min-width: 0; }
+    #panel .dc-visuals img { width: 100%; height: 112px; object-fit: contain; background: #f1f3f7; border-radius: 6px;
+                             cursor: zoom-in; display: block; }
+    #panel .dc-visuals img.struct { cursor: grab; }
+    #panel .dc-visuals img.failed { opacity: .35; }
+    #panel .dc-visuals figcaption { font-size: 10.5px; color: var(--muted); margin-top: 3px; text-align: center; }
+    #panel .dc-verdict { margin-top: 8px; font-size: 12px; font-weight: 600; padding: 4px 7px; border-radius: 5px; }
+    #panel .dc-verdict.ok { background: #e8f5ee; color: #2f7d4f; }
+    #panel .dc-verdict.fix, #panel .dc-verdict.stop { background: #fdf0e6; color: #a35a12; }
+    #panel .dc-verdict.none { background: #f1f3f7; color: var(--muted); font-weight: 500; }
+    #panel .dc-points { margin: 6px 0 0 16px; padding: 0; font-size: 12px; }
+    #panel .dc-q { margin-top: 10px; font-weight: 600; font-size: 12.5px; }
+    #panel .dc-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+    #panel .dc-opts button { font: 600 12px/1.25 inherit; border: 0; border-radius: 6px; padding: 7px 10px; cursor: pointer;
+                             background: #e8ecf2; color: var(--ink); text-align: left; }
+    #panel .dc-opts button.primary { background: #2563eb; color: #fff; }
+    #panel .dc-opts button:disabled { opacity: .5; }
+    #panel .dc-ro { font-size: 12px; color: var(--muted); margin-top: 3px; }
+    #panel .dc-review { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 9px; padding: 7px 9px;
+                        background: #f1f3f7; border-radius: 6px; font-size: 12px; color: var(--muted); }
+    #panel .dc-review button { font: 600 12px/1 -apple-system, sans-serif; border: 0; border-radius: 6px; padding: 7px 10px;
+                               background: #2563eb; color: #fff; cursor: pointer; }
+    #panel .dc-review button:disabled { opacity: .5; cursor: default; }
+    #panel .dc-rec { font-size: 11px; color: var(--muted); margin-top: 4px; }
+    #panel .dc-chosen { font-size: 12px; color: #2f7d4f; font-weight: 600; margin-top: 4px; }
+    #panel .dc-handled { font-size: 11px; color: var(--muted); margin-top: 8px; }
+    #panel a.btn { font: 600 12px/1 inherit; border-radius: 6px; padding: 7px 10px; background: #e8ecf2; color: var(--ink); text-decoration: none; }
+    #panel .dc-thread { margin-top: 8px; border-top: 1px solid #eef0f4; padding-top: 6px; }
+    #panel .dc-thread .msg { font-size: 12px; margin: 6px 0; padding: 6px 8px; border-radius: 8px; }
+    #panel .dc-thread .msg.me { background: #eef4ff; margin-left: 24px; }
+    #panel .dc-thread .msg.lm { background: #f6f3ea; margin-right: 24px; }
+    #panel .dc-thread .msg b { display: block; font-size: 10.5px; color: var(--muted); margin-bottom: 2px; }
+    #panel .dc-edit { background: none; border: none; padding: 0; margin-left: 4px; font-size: 11px; color: var(--muted); text-decoration: underline; cursor: pointer; }
+    #panel select.proj-pick { width: 100%; box-sizing: border-box; font: 12px/1.3 -apple-system, "Inter", "Helvetica Neue", sans-serif; border: 1px solid #d6dbe4;
+                              border-radius: 6px; padding: 5px 6px; background: #fff; color: var(--ink); }
+    #panel .notifs .nf { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-bottom: 1px solid #eef0f4; }
+    #panel .notifs .nf:last-of-type { border-bottom: 0; }
+    #panel .notifs .nf-t { flex: 1; min-width: 0; font-size: 12px; }
+    #panel .notifs .x { border: 0; background: none; color: #8a93a3; font-size: 16px; line-height: 1; cursor: pointer; padding: 0 2px; }
+    #panel .notifs .x:hover { color: var(--ink); }
+    #panel .dc-teach { margin-top: 10px; padding: 7px 9px; background: #f7f4fb; border-radius: 6px; }
+    #panel .dc-teach .dc-q { margin-top: 0; color: #6b4fa0; }
+    #panel .dc-teach .tq { font-size: 12px; margin-top: 6px; }
+    #panel .dc-teach .tq .sub { margin-top: 4px; }
+    /* Out of date: things happened after the lab master wrote the card. */
+    #panel .dc-stale { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; padding: 6px 9px;
+                       background: #fdf0e6; color: #a35a12; border-radius: 6px; font-size: 12px; }
+    #panel .dc-stale button { font: 600 12px/1 -apple-system, sans-serif; border: 0; border-radius: 6px; padding: 6px 9px;
+                              background: #a35a12; color: #fff; cursor: pointer; margin-left: auto; }
+    #panel .dc-stale button:disabled { opacity: .55; cursor: default; }
+    /* A card's timeline: one line per entry, newest first; the left bar says who (you, lab master, researcher, station). */
+    #panel .dc-tl { margin-top: 9px; border-top: 1px solid #eef0f4; padding-top: 3px; }
+    #panel .dc-tl .tl-h, #panel .dc-tl .tl-e { all: unset; box-sizing: border-box; display: block; width: 100%; cursor: pointer;
+                                               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #panel .dc-tl .tl-h { font-size: 11.5px; font-weight: 600; color: var(--muted); padding: 5px 0 3px; }
+    #panel .dc-tl .tl-h:hover { color: var(--ink); }
+    #panel .dc-tl .caret { display: inline-block; width: 12px; font-size: 9px; }
+    #panel .dc-tl .tl-last { font-weight: 400; margin-left: 6px; }
+    #panel .dc-tl .tl-d { font-size: 10.5px; font-weight: 700; color: var(--muted); margin: 6px 0 1px; }
+    #panel .dc-tl .tl-e { font-size: 11.5px; line-height: 1.4; padding: 3px 4px 3px 7px; margin: 2px 0; border-left: 3px solid #c9ced8; }
+    #panel .dc-tl .tl-e:hover { background: #f6f8fb; }
+    #panel .dc-tl .tl-e.open { white-space: normal; background: #f6f8fb; }
+    #panel .dc-tl .tl-e.you { border-left-color: #2563eb; }
+    #panel .dc-tl .tl-e.lab-master { border-left-color: var(--gold); }
+    #panel .dc-tl .tl-e.researcher { border-left-color: #2f7d4f; }
+    #panel .dc-tl .tl-w { display: inline-block; width: 36px; color: var(--muted); }
+    #panel .dc-tl .tl-e b { font-weight: 600; }
+    #panel .dc-tl .tl-x { margin: 0 0 6px 10px; padding-top: 4px; max-height: 320px; }
+    #panel .dc-tl .actions { margin: 4px 0 2px; }
+    #lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(15,18,24,.82); display: flex; flex-direction: column;
+                align-items: center; justify-content: center; cursor: zoom-out; }
+    #lightbox img { max-width: 90vw; max-height: 82vh; background: #fff; border-radius: 8px; }
+    #lightbox .cap { color: #e8ecf2; margin-top: 10px; font-size: 13px; }
+    #panel .sec-b { padding-bottom: 6px; }
+    #panel .note + .note { margin-top: 8px; padding-top: 8px; border-top: 1px solid #eef0f4; }
+    /* In-scene tags: compact by default, click to expand. */
+    .tag { font: 600 11px/1.25 inherit; color: var(--ink); background: rgba(255,255,255,.94); padding: 4px 8px;
+           border-radius: 6px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.2); pointer-events: auto;
+           cursor: pointer; user-select: none; max-width: 260px; }
+    .tag .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+    .tag .more { display: none; font-weight: 400; color: var(--muted); white-space: normal; margin-top: 3px; min-width: 170px; }
+    .tag.open .more { display: block; }
+    .tag.open { z-index: 1000000 !important; }   /* above its neighbours: the label renderer sets each tag's z-index inline by depth */
+    .tag.floor { font-size: 12px; background: var(--ink); color: #fff; }
+    .tag.floor .more { color: #c8cfdb; }
+    .tag.master { background: var(--gold); color: #2b2210; }
+    .tag.master .more { color: #4a3b17; }
+    .tag.person { background: #eaf2ff; }
+    .tag.fock { background: #f4eaf3; color: #4a2443; }
+    /* Handsome Dan's line (ui/cartoon.js): an office tag over him, in one or two rows (a long one wraps); a click sends him off. It pops
+       without fading in, so it's readable from its first frame. */
+    .tag.dan { max-width: none; animation: rcc-dan-pop .25s cubic-bezier(.3,1.6,.5,1) backwards; transform-origin: 50% 100%; }
+    .tag.dan.long { white-space: normal; width: max-content; max-width: 300px; }
+    .tag.dan.out { transition: opacity .4s; opacity: 0; }
+    @keyframes rcc-dan-pop { from { transform: scale(.7); } to { transform: scale(1); } }
+    /* Scenes for notifications (ui/cartoon.js): tags on the street, speech bubbles over the agents. */
+    .tag.scene { white-space: normal; width: max-content; max-width: 280px; font-weight: 500; line-height: 1.3; cursor: default;
+                 animation: rcc-pop .35s cubic-bezier(.3,1.6,.5,1) backwards; transform-origin: 50% 100%; }
+    .tag.scene .head { font-weight: 700; }
+    .tag.scene .head + .ln, .tag.scene .ln + .ln { margin-top: 3px; }
+    .tag.scene [data-n] { cursor: pointer; }
+    .tag.scene [data-n]:hover { text-decoration: underline; }
+    .tag.scene.good { background: #f1faf4; color: #1d4d31; border: 2px solid #2f7d4f; }
+    .tag.scene.trouble { background: #b3413b; color: #fff; border: 2px solid #7d2723; }
+    .bubble { position: relative; width: max-content; max-width: 230px; margin-bottom: 12px; padding: 7px 11px; border: 2px solid var(--ink);
+              border-radius: 16px; background: #fff; color: var(--ink); font: 600 12.5px/1.3 "Chalkboard SE", "Marker Felt", -apple-system, sans-serif;
+              box-shadow: 0 3px 10px rgba(0,0,0,.18); pointer-events: auto; cursor: pointer;
+              animation: rcc-pop .35s cubic-bezier(.3,1.6,.5,1) backwards; transform-origin: 12% 100%; }
+    .bubble::before, .bubble::after { content: ""; position: absolute; border-style: solid; border-color: transparent; }
+    .bubble::before { left: 18px; bottom: -13px; border-width: 13px 10px 0 2px; border-top-color: var(--ink); }
+    .bubble::after { left: 20px; bottom: -8px; border-width: 9px 7px 0 1px; border-top-color: #fff; }
+    .bubble.fock { background: #fbf4fa; }
+    .bubble.fock::after { border-top-color: #fbf4fa; }
+    .bubble .n { color: var(--muted); font-size: 11px; }
+    .bubble.out, .tag.scene.out { transition: opacity .4s; opacity: 0; }
+    @keyframes rcc-pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    #panel { transition: transform .2s ease, background-color 1.5s ease; }
+  </style>
+  <link rel="stylesheet" href="night.css?v=20261205c">   <!-- night: the panel and windows when the Mac is in Dark mode -->
+  <script type="importmap">
+    { "imports": {
+        "three": "/ui/vendor/three/build/three.module.js",
+        "three/addons/": "/ui/vendor/three/examples/jsm/" } }
+  </script>
+</head>
+<body>
+  <div id="scene"></div>
+  <div id="elevator"></div>
+  <button id="panel-toggle" title="Hide the panel">›</button>
+  <aside id="panel"><h1>Research Control Center</h1><div class="sub">Loading the lab…</div></aside>
+  <script type="module" src="office.js?v=20261019a"></script>
+</body>
+</html>

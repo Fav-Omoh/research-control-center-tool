@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Fock, the user's thinking partner (Opus, effort max): research questions talked through before they become work.
+#   hub/fock turn <slug> "<message>"           one turn of a question thread, resumed (the hub starts these)
+#   hub/fock order "<what to find>" "<why>"    Fock files a work order for Hartree (thread: $RCC_FOCK_THREAD)
+#   hub/fock remember "<fact>" "<why>"        Fock suggests a fact for the lab's memory (the user approves it nightly)
+# Threads hub/lab/fock/threads/<slug>.json, notes hub/lab/questions/<slug>.md, orders hub/lab/fock/orders.json
+# (all kept by hub/questions.py). Role, permissions and guard: hub/lab/fock/. RCC_LAB_DIR moves the data for a test.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$HERE"
+LAB="${RCC_LAB_DIR:-$HERE/hub/lab}"
+ROLE=hub/lab/fock
+case "${1:-}" in
+  order) shift; exec python3 hub/questions.py order "$@" ;;
+  remember) shift; exec python3 hub/memory.py suggest --by fock --thread "${RCC_FOCK_THREAD:-}" "$@" ;;   # a fact for the lab's memory
+  turn) ;;
+  *) sed -n '2,5p' "$0" >&2; exit 1 ;;
+esac
+slug="${2:?thread}"; msg="${3:?message}"
+python3 hub/questions.py session "$slug" > /dev/null          # refuses an unknown thread
+mkdir -p "$LAB/fock/logs"
+# His prompt: the role, the user's writing rule and the lab's memory kept for him (lab-wide and the thread's project),
+# sent fresh every turn (no snapshot), so edits reach old threads too.
+project="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("project") or "")' "$LAB/fock/threads/$slug.json" 2>/dev/null || true)"
+facts="$(python3 hub/memory.py index --for fock ${project:+--project "$project"} 2>/dev/null || true)"
+{
+  python3 hub/site_config.py render "$ROLE/ROLE.md" cluster/config/roles/writing.md     # {{OWNER}} and friends: site.env
+  printf "\n# The lab's memory, kept for you (hub/lab/memory/facts/<name>.md)\n\n%s\n" "${facts:-No facts for you yet.}"
+  printf "\n# The lab's paper library (hub/library/notes/<pid>.md, hub/library/papers/<pid>.pdf)\n\n"
+  python3 hub/library.py brief 2>/dev/null || echo "Couldn't list it; see hub/library/library.json."
+} > "$LAB/fock/.system-prompt.md"
+python3 hub/memory.py seen --by fock ${project:+--project "$project"} > /dev/null 2>&1 || true   # for "archive?"
+ARGS=(--model claude-opus-5-5 --effort max --settings "$ROLE/settings.json" --system-prompt-file "$LAB/fock/.system-prompt.md" --system-prompt-snapshot off
+      --tools "Read,Glob,Grep,Write,Edit,Bash,WebSearch,WebFetch" --strict-mcp-config --disable-slash-commands
+      --max-turns 30 --output-format stream-json --verbose --include-partial-messages)
+case "$LAB/" in "$HERE"/*) ;; *) ARGS+=(--add-dir "$LAB/questions") ;; esac   # a test lab outside the project
+export RCC_FOCK_THREAD="$slug" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1           # his work orders file under this thread
+
+python3 hub/questions.py begin "$slug" $$                    # the office shows him thinking
+trap 'python3 hub/questions.py end "$slug"' EXIT
+
+# One headless run, streamed: hub/questions.py keeps <slug>.part current (the window shows the reply as he writes).
+turn() {
+  local log="$LAB/fock/logs/$(date +%Y%m%d-%H%M%S)-$slug.jsonl"
+  claude -p "$1" "${ARGS[@]}" "${@:2}" < /dev/null 2> "$log.err" | python3 hub/questions.py stream "$slug" > "$log" || true
+  python3 hub/questions.py finish "$slug" "$log" "$log.err"
+  python3 hub/memory.py opened-from-log fock "$log" > /dev/null 2>&1 || true   # facts he opened in full
+}
+session="$(python3 hub/questions.py session "$slug")"
+if [ -n "$session" ]; then
+  turn "$msg" --resume "$session" || { [ $? -eq 3 ] && turn "$(python3 hub/questions.py recap "$slug") $msg"; }
+else
+  turn "$(python3 hub/questions.py brief "$slug")
+
+$msg"
+fi
