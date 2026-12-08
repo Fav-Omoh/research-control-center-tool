@@ -10,7 +10,9 @@ import stat
 import sys
 import tempfile
 import unittest
-import site_config
+os.environ["RCC_SITE_ENV"] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                         "site.example.env")   # the example lab (bouchet, expanse), not this one
+import site_config  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT_MARKS = ("CLAUDECODE", "RCC_LABMASTER", "RCC_FOCK_THREAD", "RCC_LIT_LIST", "RCC_TASK_DIR")

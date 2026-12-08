@@ -18,7 +18,7 @@ EXAMPLE = os.path.join(HERE, "site.example.env")
 
 def load(path=None):
     """KEY="value" lines, as the shell scripts source them."""
-    path = path or (PATH if os.path.isfile(PATH) else EXAMPLE)
+    path = path or os.environ.get("RCC_SITE_ENV") or (PATH if os.path.isfile(PATH) else EXAMPLE)   # RCC_SITE_ENV: tests
     out = {}
     with open(path) as f:
         for line in f:

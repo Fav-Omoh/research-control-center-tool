@@ -22,7 +22,7 @@ rsync -a --exclude='__pycache__' --exclude='.DS_Store' --exclude='clusters/' --e
   "$HERE/cluster/" "$CLUSTER:$REMOTE_RCC/"
 # The cluster's own settings, plus who the lab works for (the station and the researchers' guard name them).
 OWNER="${RCC_OWNER:-PI}"; OWNER="${OWNER//[\\\"]/}"
-{ cat "$ENV_FILE"; printf '\n# From site.env (hub/deploy.sh)\nRCC_OWNER="%s"\n' "$OWNER"; } \
+{ cat "$ENV_FILE"; printf '\n# From site.env (hub/deploy.sh)\nRCC_OWNER="%s"\nRCC_CLUSTER="%s"\n' "$OWNER" "$CLUSTER"; } \
   | ssh "$CLUSTER" "cat > $REMOTE_RCC/config/local.env"
 # The researchers' instructions name the lab's owner ({{OWNER}} and friends, from site.env): filled in here.
 ROLES_OUT="$(mktemp -d)"; trap 'rm -rf "$ROLES_OUT"' EXIT

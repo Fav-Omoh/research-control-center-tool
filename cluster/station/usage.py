@@ -54,7 +54,12 @@ def cluster_name():
         return os.environ["RCC_CLUSTER"]
     env = os.path.join(RCC_HOME, "config", "local.env")
     if os.path.isfile(env):
-        m = re.match(r"#\s*(\w+)", open(env).readline())
+        with open(env) as f:
+            text = f.read()
+        m = re.findall(r'^RCC_CLUSTER="([a-z0-9_-]+)"', text, re.M)        # written by hub/deploy.sh
+        if m:
+            return m[-1]
+        m = re.match(r"#\s*(\w+)", text)                                  # older kits: the first line names it
         if m:
             return m.group(1).lower()
     return socket.getfqdn().split(".")[1] if "." in socket.getfqdn() else socket.gethostname()

@@ -32,7 +32,7 @@ for t in claude node python3 git tmux screen sbatch squeue sacct module; do
   fi
 done
 command -v claude  >/dev/null && echo "  claude  $(claude --version 2>/dev/null)"
-command -v python3 >/dev/null && echo "  python  $(python3 -c 'import sys; print(sys.version.split()[0])')  (station needs >= 3.9)"
+command -v python3 >/dev/null && echo "  python  $(python3 -c 'import sys; print(sys.version.split()[0])')  (the station needs >= 3.6, stdlib only)"
 
 echo "== Home space"
 df -Ph "$HOME" 2>/dev/null | tail -1 | awk '{print "  " $4 " free on " $6}'

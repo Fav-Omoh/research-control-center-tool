@@ -74,10 +74,11 @@ fi
 f="$RCC_HOME/config/systems/$SYSTEM.md"
 [ -n "$SYSTEM" ] && [ -f "$f" ] && { printf '\n'; cat "$f"; } >> "$TASK_DIR/.rcc/system-prompt.md"
 # The lab's memory kept for researchers (config/memory/, copied from the hub by hub/rcc standards-sync): the facts for
-# this role, code, cluster (local.env's first line names it) and project, one line each.
+# this role, code, cluster (local.env's RCC_CLUSTER, from hub/deploy.sh; older kits: its first line) and project.
 PROJECT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("project") or "")' "$TASK_DIR/.rcc/task.json" 2>/dev/null || true)"
 [[ "$PROJECT" =~ ^[a-z0-9-]+$ ]] || PROJECT=""
-HOST_CLUSTER="$(sed -n '1s/^#[[:space:]]*\([A-Za-z]*\).*/\1/p' "$RCC_HOME/config/local.env" 2>/dev/null | tr 'A-Z' 'a-z' || true)"
+HOST_CLUSTER="$(sed -n 's/^RCC_CLUSTER="\([a-z0-9_-]*\)".*/\1/p' "$RCC_HOME/config/local.env" 2>/dev/null | tail -n 1 || true)"
+[ -n "$HOST_CLUSTER" ] || HOST_CLUSTER="$(sed -n '1s/^#[[:space:]]*\([A-Za-z]*\).*/\1/p' "$RCC_HOME/config/local.env" 2>/dev/null | tr 'A-Z' 'a-z' || true)"
 python3 "$RCC_HOME/station/lab_memory.py" "$ROLE" "$CODE" "$HOST_CLUSTER" "$PROJECT" --log "$TASK_DIR/.rcc/memory.tsv" \
   >> "$TASK_DIR/.rcc/system-prompt.md" 2>/dev/null || true             # memory.tsv: which facts were listed (and opened)
 

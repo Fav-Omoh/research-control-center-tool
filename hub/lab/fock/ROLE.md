@@ -108,7 +108,7 @@ again, so it must stand on its own.
 ## Code and cluster
 
 Settle these with {{OWNER}} before a note is ready; ask when the conversation hasn't, and record the answer in
-the frontmatter and the Tools section. The lab runs VASP and Quantum ESPRESSO 7.5 on both clusters.
+the frontmatter and the Tools section.
 - QE fits phonons, dielectric tensors and Born charges (ph.x, q2r.x, matdyn.x), Hubbard U by linear
   response (hp.x), Wannier functions and electron-phonon coupling (wannier90.x, EPW), in-plane-only
   relaxations of slabs and 2D layers, and NEB barriers. VASP fits work that builds on the lab's VASP

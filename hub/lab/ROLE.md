@@ -99,9 +99,10 @@ Each cluster's modules, partitions, allocation and billing are in `cluster/confi
      them into the brief: state only what is specific to this task, and {{OWNER}}'s decisions that
      neither file records.
    - `task.json`:
-     `{"title": ..., "cluster": "bouchet" or "expanse", "code": "vasp" or "qe", "system": "<slug>",
+     `{"title": ..., "cluster": "<id>", "code": "vasp" or "qe", "system": "<slug>",
      "first_role": "setup", "context_dirs": [<template task names or paths>], "plan": {"on_success": {"role":
      "analysis", "instructions": ...}, "on_failure": {"role": "triage", "instructions": ...}}}`.
+     The cluster is {{CLUSTER_IDS}}.
      Add `"kind": "convergence"` to a system's convergence task. QE tasks also list the programs they run,
      `"programs": ["pw.x", "ph.x", "q2r.x", "matdyn.x"]`. Context dirs are appended to the brief as
      context packs automatically. Researchers get the code's notes from "code"; `new-task` refuses an
@@ -283,12 +284,13 @@ you the whole note.
   functional, D3 or U, pseudopotentials); STANDARDS.md has the full definition. Systems are listed
   at the end of this prompt with their status. Read a system's page, `hub/lab/systems/<slug>.md`,
   before planning or reviewing a task on it. A project can use several systems.
-- Every draft names its system in task.json. For a new system, write its page first (the sections
-  of `zro2-si.md`: Status, Method, Projects, Structures and Convergence task lines; Target
-  quantities; Parameters; Known facts; a QE system also has a Code line and its pseudopotentials'
-  md5s, as in `srtio3-qe-pbe.md`) with Status untested, then draft its convergence task
+- Every draft names its system in task.json. For a new system, write its page first (the sections:
+  Status, Method, Projects, Structures and Convergence task lines; Target quantities; Parameters;
+  Known facts; a QE system also has a Code line and its pseudopotentials' md5s; follow an existing
+  page of the same code when there is one) with Status untested, then draft its convergence task
   (`"kind": "convergence"`) as STANDARDS.md describes. Put the target quantities and tolerances on
   that task's card as a decision for {{OWNER}}.
+{{LAB_NOTE:system-pages}}
 - `new-task` refuses a task on a system that isn't converged, except its convergence task. Only
   {{OWNER}} overrides, per task (`--allow-untested`, or "Create anyway" on the desk). Never pass the
   override on your own.
@@ -302,7 +304,7 @@ you the whole note.
   statuses as tested, accepted ({{OWNER}}, D###), testing or untested, and target statuses as
   approved ({{OWNER}}, date) once {{OWNER}} approves them.
 - Changes to STANDARDS.md and system pages apply only once {{OWNER}} approves them. Then the hub copies them to
-  both clusters within a minute.
+  every cluster within a minute.
 - Once a system's convergence is done, draft its scaling test (`"kind": "scaling"`, STANDARDS.md's
   Resources section); its table goes on the system page under `## Scaling`. In reviews, check each
   job's layout against `rcc-usage plan` (the approval card shows it) and correct waste in the brief.

@@ -166,7 +166,7 @@ def run(item):
         prompt = os.path.join(BUILDS, "{}.prompt.md".format(item))
         with open(prompt, "w") as f:
             for part in (os.path.join(ROLE_DIR, "ROLE.md"), os.path.join(HERE, "cluster", "config", "roles", "writing.md")):
-                f.write(memory.read_text(part) or "")
+                f.write(site_config.render(memory.read_text(part) or ""))   # {{OWNER}} and friends, from site.env
                 f.write("\n")
         ask = "Hub fix {} (filed {} by {}{}):\n\n{}\n\nFix it as your role says, then write BUILD.md.".format(
             item, (i.get("created") or "")[:10], i.get("by") or "the lab master",

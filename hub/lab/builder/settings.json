@@ -1,0 +1,48 @@
+{
+  "autoMemoryEnabled": false,
+  "permissions": {
+    "allow": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Edit",
+      "Write",
+      "Bash(python3 -m py_compile:*)",
+      "Bash(node --check:*)",
+      "Bash(bash -n:*)",
+      "Bash(git diff:*)",
+      "Bash(git status:*)",
+      "Bash(git log:*)",
+      "Bash(ls:*)",
+      "Bash(grep:*)",
+      "Bash(wc:*)"
+    ],
+    "deny": [
+      "Read(~/.ssh/**)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.claude.json)",
+      "Read(~/Documents/NewPOTCAR/**)",
+      "Read(**/POTCAR*)",
+      "Read(**/site.env)",
+      "Read(**/hub/lab/board.json)",
+      "Bash(ssh:*)",
+      "Bash(scp:*)",
+      "Bash(rsync:*)",
+      "Bash(curl:*)",
+      "Bash(git push:*)",
+      "Bash(git commit:*)",
+      "Bash(git checkout:*)",
+      "Bash(git reset:*)",
+      "Bash(rm:*)",
+      "Bash(hub/rcc:*)",
+      "Bash(hub/deploy.sh:*)",
+      "Bash(python3 hub/tool_backup.py:*)",
+      "WebSearch",
+      "WebFetch",
+      "Agent",
+      "Task",
+      "Read(**/Talk/**)",
+      "Edit(**/Talk/**)"
+    ]
+  }
+}
