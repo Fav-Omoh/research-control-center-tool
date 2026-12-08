@@ -66,10 +66,12 @@ for key in ("RCC_OWNER_PRONOUNS", "RCC_OWNER_ABOUT"):
 if S.get("RCC_MAILTO") and not re.match(r"[^@\s]+@[^@\s]+\.[^@\s]+$", S["RCC_MAILTO"]):
     say("FAIL", "RCC_MAILTO doesn't look like an email address")
 
-ids = S.get("RCC_CLUSTERS", "").split()
+ids = list(sc.CLUSTERS)                                     # as the hub reads them: RCC_CLUSTERS, else every RCC_KIT_<ID>
 if not ids:
-    say("note", "RCC_CLUSTERS is empty: the office draws a placeholder floor. List the cluster they plan to use, or a "
+    say("note", "no clusters: the office draws a placeholder floor. List the cluster they plan to use, or a "
                 "placeholder id such as collab, with its RCC_KIT_ line")
+elif not S.get("RCC_CLUSTERS", "").split():
+    say("note", "RCC_CLUSTERS is empty, so the RCC_KIT_ lines make the list: {} (the first is the default)".format(" ".join(ids)))
 for cid in ids:
     key = cid.upper().replace("-", "_")
     if cid in ("alpha", "beta"):
@@ -87,7 +89,7 @@ for cid in ids:
     for k in ("RCC_PLACE_", "RCC_LABEL_"):
         if "Your " in S.get(k + key, ""):
             say("FAIL", "{}{} still has the example's text".format(k, key))
-stray = sorted(k for k in S if re.match(r"RCC_KIT_", k) and k[8:].lower().replace("_", "-") not in ids)
+stray = sorted(k for k in S if re.match(r"RCC_KIT_", k) and k[8:].lower() not in ids and k[8:].lower().replace("_", "-") not in ids)
 if stray:
     say("note", "{} set for a cluster not in RCC_CLUSTERS".format(", ".join(stray)))
 
