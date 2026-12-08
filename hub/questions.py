@@ -156,8 +156,8 @@ CHECK_CLOSED = re.compile(r"·\s*(done|dropped)\b", re.I)
 
 def checks_in(text):
     """The note's Approved checks, as (tag, line) for each check still to do: tag is the task number that owns it
-    (PRA004) or "open". Lines ending in "· done: ..." or "· dropped (...)" are left out. Fock keeps the section;
-    the lab master's reviews get each task's lines (2026-12-07: PRA004's held-out test was approved in the
+    (SIL004) or "open". Lines ending in "· done: ..." or "· dropped (...)" are left out. Fock keeps the section;
+    the lab master's reviews get each task's lines (2026-12-07: a held-out test was approved in a
     note, never reached a brief, and no review caught it)."""
     m = re.search(r"^##\s+Approved checks[ \t]*$(.*?)(?=^##\s|\Z)", split_note(text)[1], re.M | re.S)
     out = []

@@ -130,8 +130,8 @@ def task_project(task):
 
 def approved_checks(tasks):
     """For each task from a question note: the checks the user approved there that are its own or still open (the note's
-    Approved checks). A review then shows each one done or files it (2026-12-07: PRA004's held-out test was
-    approved in the note, never reached a brief, and no review caught it)."""
+    Approved checks). A review then shows each one done or files it (2026-12-07: a held-out test was
+    approved in a note, never reached a brief, and no review caught it)."""
     out = []
     for task in tasks:
         d = task_dir(task)

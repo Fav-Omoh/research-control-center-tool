@@ -8,7 +8,7 @@ next free ID (T###-<name>), its context_dirs are appended to BRIEF.md as context
 draft moves to hub/drafts/pushed/<id>/. A draft's "project" files the task there; its "question"
 links it to that Fock thread (hub/questions.py). A task on a system that isn't converged is refused
 unless it is the system's convergence task or the user overrides it (--allow-untested, recorded in task.json).
-Its "code" (vasp or qe) must match its system's, and "programs" (optional) must be that code's
+Its "code" (script, vasp or qe) must match its system's, and "programs" (optional) must be that code's
 executables; neither can be overridden. Researchers get the code's notes from task.json "code".
 
 One Create at a time: a draft being created holds a .creating mark, so a second Create (a double click, the CLI
@@ -42,7 +42,7 @@ def main():
     override = "--allow-untested" in sys.argv[4:]
     draft = os.path.join(HERE, "hub", "drafts", name)
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,40}", name):
-        sys.exit("Draft names are lowercase words joined by hyphens, e.g. batio3-cubic-scf")
+        sys.exit("Draft names are lowercase words joined by hyphens, e.g. silicon-bulk-scf")
     if not os.path.isdir(draft):
         pushed = os.path.join(HERE, "hub", "drafts", "pushed")
         done = sorted(d for d in (os.listdir(pushed) if os.path.isdir(pushed) else []) if d.endswith("-" + name))
@@ -84,7 +84,7 @@ def create(cluster, rcc, name, draft, override):
         meta["untested_system_ok"] = f"{site_config.OWNER}, " + time.strftime("%Y-%m-%dT%H:%M:%S")
     if meta.get("cluster", cluster) != cluster:
         sys.exit("This draft is for {0}; create it with: hub/rcc {0} new-task {1}".format(meta["cluster"], name))
-    # Task names are <CODE><NNN>-<slug> (hub/taskid.py): the project's code (BTO001) or LAB for work with no project,
+    # Task names are <CODE><NNN>-<slug> (hub/taskid.py): the project's code (SIL001) or LAB for work with no project,
     # numbered per code across both clusters, so ids never clash. hub/lab/task-ids.txt records every id handed out.
     import projects
     import taskid

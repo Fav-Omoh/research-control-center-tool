@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test for how jobs end at their time limit (I064): rcc-stage out copies the files that decide the result first,
+"""Self-test for how jobs end at their time limit: rcc-stage out copies the files that decide the result first,
 each one atomically, skips what is already there and, with --since, older runs' files; rcc-stage in drops an earlier job's
 stop requests; rcc-stop-before's timing, stop files, max_seconds and clean exit; the station's repair of a cut-off
 stage-out (stage_back, through on_job_finished); the check's clean stops (VASP rcc-stop.txt, QE max_seconds and
@@ -208,7 +208,7 @@ W = os.path.join(ROOT, "watch")
 
 
 def settle(check, wait=30):
-    """Poll a file condition: on NFS (Bouchet's project space) the watcher's writes show up seconds late."""
+    """Poll a file condition: on NFS (Alpha's project space) the watcher's writes show up seconds late."""
     end = time.time() + wait
     while True:
         try:

@@ -9,9 +9,9 @@ a is the share of a step that doesn't shrink with more ranks: from the system's 
 counts, so they show how cost grows with cell size, not with ranks.) k-point groups (KPAR) split
 two thirds of that fixed share (each group repeats it for fewer k-points); the last third (density mixing,
 work every rank shares) never shrinks. VASP rounds NBANDS up to a multiple of the band groups (ranks / KPAR / NCORE), which
-adds work. Cost follows each cluster's billing (config/resources.json): Expanse shared bills
-max(cores, memory GB / 2) per hour, compute bills whole nodes; Bouchet charges no SUs and is reported in
-core-hours. The recommendation is the cheapest layout that finishes in time, then more cores only while a
+adds work. Cost follows each cluster's billing (config/resources.json): a shared partition may bill
+max(cores, memory GB / 2) per hour, a whole-node one bills whole nodes, and a cluster without service units is
+reported in core-hours. The recommendation is the cheapest layout that finishes in time, then more cores only while a
 doubling still gives at least a 1.6x speedup for at most 30 % more cost.
 
 Python 3.6 compatible, stdlib only.
@@ -322,7 +322,7 @@ def cmd_plan(args):
             if e["far"]:
                 print("  rough: the nearest record is far from this cell; a short probe (NELM = 3) gives a real number.")
     print("Assumes the same code and functional class as the ledger's records, and node speeds like theirs "
-          "(Bouchet's day partition mixes CPU generations). A scaling test on the system page sharpens it.")
+          "(a partition that mixes CPU generations varies more). A scaling test on the system page sharpens it.")
 
 
 # ---------- the approval card's check of a job.sh ----------
@@ -362,8 +362,8 @@ def job_groups(text, work, ests):
     or a NAME=(...) list indexed by the array id; {None: every folder} for a job that isn't an array.
     None when an array's split can't be read.
     A word may name a calculation folder or a folder of them: `0) CELL=p333;;` with the steps built later as
-    $CELL/relax, $CELL/scf, $CELL/dos claims every calculation under p333/ (2026-12-06: PRB002's card said
-    "submit.txt runs 0 of the 24 calculations" and sized nothing, because only folder lists were read)."""
+    $CELL/relax, $CELL/scf, $CELL/dos claims every calculation under p333/ (2026-12-06: a card said "submit.txt runs 0 of the 24
+    calculations" and sized nothing, because only folder lists were read)."""
     rel = [(os.path.relpath(x["dir"], work), x) for x in ests]
 
     def pick(words):
@@ -498,7 +498,7 @@ CODE_RUN = re.compile(r"\bvasp_(?:std|gam|ncl)\b|(?<![\w.-])(?:{})\.x(?![\w.])".
 def stop_timer_flag(text):
     """The approval card's warning for a job.sh that runs VASP or a QE program without rcc-stop-before (comments don't
     count). Every Slurm job has a time limit (its -t, a submit.txt line, or the partition's default), and without the
-    timer the code is killed mid-step there, with 30 s left for stage-out (I064, T023 job 54592014)."""
+    timer the code is killed mid-step there, with 30 s left for stage-out."""
     lines = [re.sub(r"(^|\s)#.*$", "", l) for l in text.splitlines() if not l.lstrip().startswith("#")]
     code = "\n".join(lines)
     m = CODE_RUN.search(code)

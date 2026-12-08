@@ -7,7 +7,8 @@ until it's reviewed, so three finished tasks looked gone.
   of the cluster's newest report is the same text, and REVIEW-labmaster.md and CARD.json were both saved after it
   (a review without its card was cut off between the two, and the retry redoes it). Checked after every run of his,
   so one that failed to upload goes with the next.
-- send(todo): uploads them (hub/rcc <cluster> put-review <task>).
+- send(todo): uploads them (hub/rcc <cluster> put-review <task>), or put-review holds one while its task's
+  researcher runs (hub/reviewhold.py).
 - run_end(since): how his run ended, from hub/lab/runs.jsonl ("error_max_turns" when he ran out of turns).
 - A review that was cut off is tried once more: plan_retry when it ends, retry_due on each refresh, start when a
   review starts (hub/actions.py: keep_when_done, start_review, auto_review_check). The state is auto-review's
@@ -16,6 +17,8 @@ import json
 import os
 import subprocess
 import time
+
+import reviewhold
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RESULTS = os.path.join(HERE, "results")
@@ -45,17 +48,18 @@ def unsent(state):
     return out
 
 
-def send(todo, run=subprocess.run):
-    """Upload each review; returns (sent, failed) task lists."""
-    sent, failed = [], []
+def send(todo, run=subprocess.run, is_held=reviewhold.held):
+    """Upload each review; returns (sent, failed, held) task lists. put-review holds one whose task's researcher is
+    running, and the hub sends it when the run ends (hub/reviewhold.py)."""
+    sent, failed, held = [], [], []
     for cluster, task in todo:
         try:
             ok = run(["hub/rcc", cluster, "put-review", task], cwd=HERE, capture_output=True, text=True,
-                     timeout=90).returncode == 0
+                     timeout=150).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             ok = False
-        (sent if ok else failed).append(task)
-    return sent, failed
+        (failed if not ok else held if is_held(task) else sent).append(task)
+    return sent, failed, held
 
 
 def run_end(since):

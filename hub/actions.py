@@ -50,8 +50,11 @@ import build as builds              # the builder: hub fixes as reviewed code ch
 import outlines                     # plans in two steps: the decisions first, then the drafts (hub/outlines.py)
 import gallery                      # the Images window: the user's attached images (hub/gallery.py)
 import usage                        # Claude usage limits in the side panel (hub/usage.py)
+import reviewhold                   # his reviews held while their task's researcher runs (put-review)
 import reviewsend                   # reviews he finished but didn't upload, and one retry of a cut-off review
-for _helper in (board, projects, questions, readinglists, decks, library, memory, nightly, builds, outlines, gallery, usage):
+import builder                     # the builder chat: Claude Code in the office (hub/builder.py)
+for _helper in (board, projects, questions, readinglists, decks, library, memory, nightly, builds, outlines, gallery, usage,
+                builder, reviewhold, reviewsend):
     importlib.reload(_helper)       # the helpers as they are on disk now, so new code here can use new helpers
 
 HERE = hub.HERE
@@ -205,7 +208,7 @@ def keep_when_done(proc, part, final, what, todo=None, then=None, auto=False):
     def wait():
         proc.wait()
         try:
-            sent, failed = send_reviews()
+            sent, failed, held = send_reviews()
             if os.path.isfile(part) and os.path.getsize(part) > 0:
                 history = os.path.join(LAB, "history")
                 os.makedirs(history, exist_ok=True)
@@ -229,10 +232,10 @@ def keep_when_done(proc, part, final, what, todo=None, then=None, auto=False):
                 else:
                     text = "The {} run ended without output; the previous one is still on the panel.".format(name)
                 extra = then(None) if then else None
-                hub.notify("Lab master", " ".join(x for x in (text, sent_note(sent, failed), extra) if isinstance(x, str) and x))
+                hub.notify("Lab master", " ".join(x for x in (text, sent_note(sent, failed, held), extra) if isinstance(x, str) and x))
                 return
-            if failed:                                      # a finished run: only a failed upload needs saying
-                hub.notify("Lab master", sent_note(sent, failed))
+            if failed or held:                              # a finished run: only a failed or held upload needs saying
+                hub.notify("Lab master", sent_note(sent, failed, held))
         finally:
             hub.refresh_now.set()
     threading.Thread(target=wait, daemon=True).start()
@@ -241,31 +244,56 @@ def keep_when_done(proc, part, final, what, todo=None, then=None, auto=False):
 def send_reviews():
     """Upload the reviews he finished that the cluster still lists as unreviewed, checked against the clusters as
     they are now (not the panel's last copy: a report that just arrived must not count as reviewed). Returns
-    (sent, failed) task ids; logged when there were any."""
+    (sent, failed, held) task ids (held: its researcher is running, hub/reviewhold.py); logged when there were any."""
     if DRY_RUN:
-        return [], []
+        return [], [], []
     try:
         if not reviewsend.unsent(cached_state()):           # the panel's copy says nothing waits: no SSH needed
-            return [], []
+            return [], [], []
         fresh = {"floors": {name: ui_state.cluster_state(name, rcc) for name, rcc in ui_state.CLUSTERS.items()}}
         todo = reviewsend.unsent(fresh)
-        sent, failed = reviewsend.send(todo)
+        sent, failed, held = reviewsend.send(todo)
     except Exception as exc:                            # never in the way of the run's own ending
         print("sending his reviews failed:", exc)
-        return [], []
+        return [], [], []
     if todo:
-        log({"action": "reviews-sent", "ok": not failed, "tasks": sent, "failed": failed,
-             "message": "Sent his unsent reviews to the cluster: {}{}.".format(
+        log({"action": "reviews-sent", "ok": not failed, "tasks": sent, "failed": failed, "held": held,
+             "message": "Sent his unsent reviews to the cluster: {}{}{}.".format(
                  ", ".join(taskid.short(t) for t in sent) or "none",
+                 "; held while the researcher runs: " + ", ".join(taskid.short(t) for t in held) if held else "",
                  "; failed: " + ", ".join(taskid.short(t) for t in failed) if failed else "")})
-    return sent, failed
+    return sent, failed, held
 
 
-def sent_note(sent, failed):
+def send_held(state):
+    """After each refresh: reviews put-review held while their task's researcher ran go to the cluster once it has
+    finished (hub/reviewhold.py). put-review asks the station again, in the background; a banner says when one went."""
+    if DRY_RUN:
+        return
+    todo = reviewhold.due(state)
+    if not todo:
+        return
+
+    def go():
+        sent, failed, held = reviewsend.send(todo)
+        if sent or failed:
+            log({"action": "held-reviews-sent", "ok": not failed, "tasks": sent, "failed": failed, "held": held,
+                 "message": "Sent his reviews held while a researcher ran: {}{}.".format(
+                     ", ".join(taskid.short(t) for t in sent) or "none",
+                     "; failed, tried again in 10 min: " + ", ".join(taskid.short(t) for t in failed) if failed else "")})
+        if sent:
+            hub.notify("Lab master", "The hub uploaded his review{} of {}, held while the researcher ran.".format(
+                "s" if len(sent) > 1 else "", ", ".join(taskid.short(t) for t in sent)))
+            hub.refresh_now.set()
+    threading.Thread(target=go, daemon=True).start()
+
+
+def sent_note(sent, failed, held=()):
     """The banner's sentence about reviews the hub uploaded for him, or ""."""
     short = lambda ts: ", ".join(taskid.short(t) for t in ts)
     return " ".join(x for x in (
         "The hub sent the reviews he had finished ({}) to the cluster.".format(short(sent)) if sent else "",
+        "His review of {} waits while the researcher runs; the hub uploads it when the run ends.".format(short(held)) if held else "",
         "Sending {} failed (is the SSH connection open?); it goes with his next run.".format(short(failed)) if failed else "") if x)
 
 
@@ -838,6 +866,10 @@ def refresh_tick():
         due = None
     lab_next(state, due)
     restate(state)
+    try:
+        send_held(state)
+    except Exception as exc:
+        print("sending held reviews failed:", exc)
     for c, d in (state.get("floors") or {}).items():          # bring back a station that died
         st = d.get("station") or {}
         if d.get("online") and st.get("host") and not st.get("running") and st.get("note") not in ("stopped", "once") \
@@ -878,6 +910,11 @@ def local_tick():
         except Exception as exc:
             print("usage check failed:", exc)
     seen = hub.seen
+    if not DRY_RUN:
+        try:
+            builder_notices()
+        except Exception as exc:
+            print("builder notices failed:", exc)
     ready = {l["id"]: l for l in ui_state.literature_state()["lists"] if l.get("status") == "ready"}
     for lid in sorted(set(ready) - seen.get("lists", set(ready))):
         l = ready[lid]
@@ -1108,58 +1145,109 @@ def memory_ask(card_id, to, sid, text):
     return True, "Asked the lab master. His answer appears here in a minute or two.", {}
 
 
-# ---------- the builder: a hub fix becomes a code change the user reviews (hub/build.py) ----------
-
-def build_busy():
-    proc = getattr(hub, "build_proc", None)         # kept on the shell, so it outlives this file's reloads
-    return bool(proc and proc.poll() is None)
-
-
-def start_build(item):
-    os.makedirs(builds.BUILDS, exist_ok=True)
-    with open(os.path.join(builds.BUILDS, "last-run.txt"), "w") as out:
-        proc = subprocess.Popen(["python3", "hub/build.py", "run", item], cwd=HERE, stdin=subprocess.DEVNULL,
-                                stdout=out, stderr=subprocess.STDOUT)
-    hub.build_proc = proc
-
-    def done():
-        proc.wait()
-        try:
-            e = builds.entry(item)
-            st = e.get("status")
-            if st == "ready":
-                failing = [t["test"] for t in e.get("tests", []) if not t.get("ok")]
-                text = "The fix for {} is ready to review in Open items: {}.{}".format(
-                    item, e.get("title") or "", " Failing tests: " + ", ".join(failing) + "." if failing else "")
-            elif st == "no change":
-                text = "The builder changed nothing for {}: {}".format(item, e.get("why") or "")
-            else:
-                text = "The builder's run for {} didn't finish ({}).".format(item, e.get("why") or st or "no result")
-            hub.notify("Builder", text)
-        finally:
-            hub.refresh_now.set()
-    threading.Thread(target=done, daemon=True).start()
-
+# ---------- the old builder's changes: Merge and Discard (hub/build.py) ----------
+# Send to builder starts a builder chat now (below); a change the old one-shot builder left ready still merges here.
 
 def build_act(body):
-    """Send to builder, Merge and Discard on a hub-fix item. Merge and Discard are the user's (hub/build.py refuses them
-    in any agent's run)."""
+    """Merge and Discard on a hub-fix item's change. They're the user's (hub/build.py refuses them in any agent's run)."""
     action, item = body.get("action"), str(body.get("id") or "").upper()
-    if action == "item-build":
-        if DRY_RUN and os.environ.get("RCC_BUILDER") != "1":
-            return False, "A test server doesn't start the builder."
-        if build_busy():
-            return False, "The builder is busy with another fix; send this one when it's done."
-        it = board.get_item(item)
-        if not it or it.get("kind") != "hub" or it.get("status") not in ("open", "sent"):
-            return False, "Only open hub fixes go to the builder."
-        start_build(item)
-        return True, "The builder is on {}. A notification says when the change is ready to review.".format(item)
     if action == "build-merge":
         merged, after = builds.merge(item)
         return True, "Merged as {}. {}".format(merged, after or "")
     builds.discard(item)
     return True, "Discarded; {} stays open.".format(item)
+
+
+# ---------- the builder chat: Claude Code in the office (hub/builder.py, ui/builder.js) ----------
+
+def builder_act(body):
+    """The Builder window's buttons, and Send to builder on an open item: (ok, message, extra)."""
+    action, cid = body.get("action"), str(body.get("chat") or "")
+    if DRY_RUN and action in ("item-build", "bld-new", "bld-send"):
+        return False, "A test server doesn't start the builder.", {}
+    try:
+        if action == "item-build":
+            item = str(body.get("id") or "").upper()
+            it = board.get_item(item)
+            if not it or it.get("status") not in ("open", "sent"):
+                return False, "Only open items go to the builder.", {}
+            have = builder.summary()["items"].get(item)
+            if have:
+                return True, "{} has a builder chat already.".format(item), {"open": {"builder": have}}
+            text = "Open item {} ({}, filed {} by {}{}):\n\n{}".format(
+                item, it.get("kind"), (it.get("created") or "")[:10], it.get("by") or "the lab master",
+                ", about task " + it["task"] if it.get("task") else "", it.get("text") or "")
+            title = "{}: {}".format(item, re.sub(r"\s+", " ", it.get("text") or "")[:70])
+            cid = builder.new(text, item=item, title=title)
+            builder.ensure_host(cid)
+            return True, "The builder is on {}.".format(item), {"open": {"builder": cid}}
+        if action == "bld-new":
+            cid = builder.new(body.get("text"), model=body.get("model") or None)
+            builder.ensure_host(cid)
+            return True, "Sent.", {"chat": cid}
+        if action == "bld-send":
+            builder.send(cid, body.get("text"))
+            builder.ensure_host(cid)
+            return True, "Sent.", {}
+        if action in ("bld-stop", "bld-answer", "bld-task-stop", "bld-end") and not builder.host_alive(cid):
+            return False, "Its session isn't running" + (" any more, so that request is gone." if action == "bld-answer" else "."), {}
+        if action == "bld-stop":
+            builder.request(cid, "interrupt")
+            return True, "Stopping.", {}
+        if action == "bld-answer":
+            allow = bool(body.get("allow"))
+            builder.request(cid, "answer", id=str(body.get("id") or ""), allow=allow, always=bool(body.get("always")),
+                            note=str(body.get("note") or "")[:2000])
+            return True, ("Approved for this chat." if body.get("always") else "Approved.") if allow else "Denied.", {}
+        if action == "bld-task-stop":
+            builder.request(cid, "stop_task", task=str(body.get("task") or ""))
+            return True, "Stopping that task.", {}
+        if action == "bld-end":
+            builder.request(cid, "end")
+            return True, "The session ends once nothing is running; your next message resumes it.", {}
+        if action == "bld-setting":
+            key, value = body.get("key"), str(body.get("value") or "")
+            when = builder.setting(cid, key, value)
+            if when == "next":
+                return True, "Set; it applies when the session starts again.", {}
+            return True, "The effort applies once the session is quiet (it restarts)." if key == "effort" else "Set.", {}
+        if action == "bld-rename":
+            builder.rename(cid, body.get("title"))
+            return True, "Renamed.", {}
+        if action == "bld-delete":
+            builder.delete(cid)
+            return True, "Deleted.", {}
+        if action == "bld-file":                                   # a file a reply named: Open, or Show in Finder
+            if DRY_RUN:
+                return False, "A test server doesn't open files.", {}
+            how = "reveal" if body.get("how") == "reveal" else "open"
+            builder.open_file(body.get("path"), how)
+            return True, "Shown in Finder." if how == "reveal" else "Opened.", {}
+    except subprocess.CalledProcessError:
+        return False, "The Mac couldn't open it.", {}
+    except builder.BuilderError as exc:
+        return False, str(exc), {}
+    return False, "Unknown builder action.", {}
+
+
+def builder_notices():
+    """Banners for the builder chat: an approval waiting 15 s or more, and a turn of a minute or more that ended.
+    The first pass after a restart only takes stock."""
+    seen = hub.seen.setdefault("builder", {})
+    quiet, t = "_ready" not in seen, time.time()
+    stamp = lambda s: time.mktime(time.strptime(s, "%Y-%m-%dT%H:%M:%S")) if s else t
+    for c in builder.chats():
+        s = seen.setdefault(c["id"], {"asks": set(), "status": c["status"]})
+        for p in c["pending"]:
+            if p["id"] not in s["asks"] and t - stamp(p.get("time")) >= 15:
+                s["asks"].add(p["id"])
+                if not quiet:
+                    hub.notify("Builder", "Needs your OK in \u201c{}\u201d: {}".format(c["title"][:60], p.get("summary") or "a tool call"))
+        if s["status"] in ("working", "waiting") and c["status"] in ("idle", "asleep") and t - stamp(c.get("turn_started")) >= 60 \
+                and not quiet:
+            hub.notify("Builder", "Done in \u201c{}\u201d: {}".format(c["title"][:60], (c.get("last") or "").split("\n")[0][:150]))
+        s["status"] = c["status"]
+    seen["_ready"] = True
 
 
 # ---------- plans in two steps: the outline the user decides (hub/outlines.py) ----------
@@ -1524,7 +1612,7 @@ def task_info(state, cluster, task):
 
 
 def task_on(state, cluster, name):
-    """A task's full name on that cluster's floor, from its full name or its number (PRA005); None if it isn't there."""
+    """A task's full name on that cluster's floor, from its full name or its number (SIL005); None if it isn't there."""
     for t in (state.get("floors", {}).get(cluster) or {}).get("tasks", []):
         if name and name in (t.get("id"), taskid.short(t.get("id"))):
             return t["id"]
@@ -1534,8 +1622,8 @@ def task_on(state, cluster, name):
 def followup_run(state, item, task, do, why):
     """The hub/rcc call for a card's followup choice, as (args, None) or (None, why not). It starts the researcher on
     this task, or on the task the option names (do.task, do.cluster): a choice that decides another task's next step
-    starts that step (2026-12-07: they chose PRA004's fit for PRA005 at 23:13, the choice was only recorded,
-    and PRA005 sat blocked until they asked why)."""
+    starts that step (2026-12-07: they chose one task's fit for the next at 23:13, the choice was only recorded,
+    and the next task sat blocked until they asked why)."""
     role = do.get("role") if do.get("role") in ("setup", "analysis", "triage") else "analysis"
     cluster = do.get("cluster") or item["cluster"]
     target = task_on(state, cluster, do["task"]) if do.get("task") else task
@@ -1853,7 +1941,7 @@ def act(body):
             return False, "Nothing new to submit after an analysis; accept it or reply to the researcher."
         if time.time() - hub.approved.get(task, 0) < 900:
             return False, "Already approved; the station is submitting it."
-        if not item.get("submit_dir"):                              # the card shows this folder; send exactly it (I042)
+        if not item.get("submit_dir"):                              # the card shows this folder; send exactly it
             return False, "Not submitted: {}.".format(item.get("submit_why") or "the station named no job script")
         if item.get("gate") and not body.get("override"):         # outside the lab standards: only the user overrides
             return False, "Not submitted: {}. Use Approve anyway to override for this task.".format(item["gate"])
@@ -1880,7 +1968,7 @@ def act(body):
         if not text:
             return False, "Write the instructions first."
         role = item.get("role") or "setup"
-        return run(["hub/rcc", item["cluster"], "run", task, role,   # the append rule too, as review-send (I137)
+        return run(["hub/rcc", item["cluster"], "run", task, role,   # the append rule too, as review-send
                     f"{site_config.OWNER}'s reply: " + text + "\n\n" + APPLY_RULES.format(role=role)])
     if action == "review-send":
         t = task_info(state, item["cluster"], task)
@@ -1971,6 +2059,13 @@ def get(path):
             return outlines.load(oid)
         except outlines.OutlineError as exc:
             return {"error": str(exc)}
+    if path.split("?")[0] == "/api/builder":                        # the Builder window polls its chat
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
+        try:
+            since = max(0, int((q.get("since") or ["0"])[0]))
+        except ValueError:
+            since = 0
+        return builder.window((q.get("chat") or [""])[0], since)
     if path.split("?")[0] == "/api/build":                          # a builder's change, as a diff
         item = (urllib.parse.parse_qs(urllib.parse.urlparse(path).query).get("item") or [""])[0].upper()
         try:
@@ -1987,9 +2082,9 @@ MAX_UPLOAD = 50 * 1024 * 1024                       # a PDF; images stay under M
 
 
 def save_image(where, data):
-    """An image or PDF the user attached to a message (Fock, Hartree, the lab master): hub/lab/uploads/<kind>/<id>/<time>.<ext>.
+    """An image or PDF the user attached to a message (Fock, Hartree, the lab master, the builder): hub/lab/uploads/<kind>/<id>/<time>.<ext>.
     The message carries "[image: <path>]" or "[pdf: <path>]"; the agent reads the file before answering. Returns the path."""
-    m = re.fullmatch(r"(fock|hartree|task|project|lab)(?::([A-Za-z0-9][A-Za-z0-9._-]{0,80}))?", where or "")
+    m = re.fullmatch(r"(fock|hartree|task|project|lab|builder)(?::([A-Za-z0-9][A-Za-z0-9._-]{0,80}))?", where or "")
     if not m or ".." in (m.group(2) or ""):
         raise ValueError("Unknown place for an image.")
     ext = next((e for sig, e in IMAGE_SIGS if data.startswith(sig)), None)
@@ -2046,7 +2141,9 @@ def post(path, headers, rfile):
                 ok, message = outline_act(body)             # the Plan window
             except outlines.OutlineError as exc:
                 ok, message = False, str(exc)
-        elif isinstance(body, dict) and body.get("action") in ("item-build", "build-merge", "build-discard"):
+        elif isinstance(body, dict) and (str(body.get("action") or "").startswith("bld-") or body.get("action") == "item-build"):
+            ok, message, extra = builder_act(body)          # the builder chat (hub/builder.py)
+        elif isinstance(body, dict) and body.get("action") in ("build-merge", "build-discard"):
             try:
                 ok, message = build_act(body)               # the builder (hub/build.py)
             except (builds.BuildError, memory.MemoryError_) as exc:

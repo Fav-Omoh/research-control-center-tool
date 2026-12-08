@@ -5,7 +5,7 @@ Claude Code sends each tool call as JSON on stdin. Exit 0 allows it. Exit 2 bloc
 stderr is shown to the agent. Any internal error blocks the call (fail closed).
 
 Needs RCC_TASK_DIR: the only directory the agent may write to.
-Keep this file compatible with Python 3.6 (Expanse's system python3).
+Keep this file compatible with Python 3.6 (some clusters' system python3).
 """
 import json
 import os
@@ -43,7 +43,7 @@ MSG_POTCAR = ("POTCAR contents are license-restricted and must not enter your co
 MSG_UPF = ("UPF pseudopotentials are thousands of lines. Use `rcc-upf <file.UPF or input.in>` for their identity "
            "(element, type, functional, cutoffs, md5), or grep/head for one field.")
 
-# Quantum ESPRESSO executables on Bouchet (QuantumESPRESSO/7.5-foss-2024a) and Expanse (quantum-espresso/7.5): every
+# Quantum ESPRESSO 7.5's executables (the DFT pack): every
 # one is compute (MPI or not). Any other command ending in ".x" is blocked too, so new QE builds are covered.
 QE_PROGRAMS = """pw.x ph.x hp.x neb.x epw.x cp.x cppp.x manycp.x projwfc.x dos.x bands.x pp.x q2r.x matdyn.x dynmat.x
 pw2wannier90.x wannier90.x postw90.x w90chk2chk.x wannier_ham.x wannier_plot.x merge_wann.x pw2bgw.x pw2critic.x pw2gt.x

@@ -21,7 +21,7 @@
       "Read(~/.ssh/**)",
       "Read(~/.claude/.credentials.json)",
       "Read(~/.claude.json)",
-      "Read(~/Documents/NewPOTCAR/**)",
+      "Read({{PRIVATE_DIR}}/**)",
       "Read(**/POTCAR*)",
       "Read(**/site.env)",
       "Read(**/hub/lab/board.json)",

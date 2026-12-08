@@ -1,5 +1,5 @@
-// Draws the app icon: the lab building as a low-poly isometric model (lobby, Expanse, Bouchet
-// and HQ floors, glass elevator), on the office's sky gradient.
+// Draws the app icon: the lab building as a low-poly isometric model (lobby, two cluster
+// floors and HQ, glass elevator), on the office's sky gradient.
 // Usage: icon <out.iconset>   writes every size iconutil needs, each drawn at its own resolution.
 
 import CoreGraphics
@@ -124,7 +124,7 @@ func drawIcon() {
     let x0: CGFloat = -1.3, x1: CGFloat = 1.3, z0: CGFloat = -1.0, z1: CGFloat = 1.0
     box(x0 - 0.06, x1 + 0.06, 0, 0.12, z0 - 0.06, z1 + 0.06, Color(0xd8d2c4))   // plinth
 
-    // Floors, bottom to top: lobby, Expanse (San Diego stucco), Bouchet (New England brick), HQ (lamps on).
+    // Floors, bottom to top: lobby, a stucco cluster floor, a brick one, HQ (lamps on).
     let floors: [(wall: Color, glass: Color)] = [
         (Color(0xf0e8d6), Color(0xa9d6f2)),
         (Color(0xe7a676), Color(0xc4e6f8)),

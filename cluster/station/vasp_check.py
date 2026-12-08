@@ -161,11 +161,11 @@ def listed_dirs(task_dir):
     return named or None
 
 
-NEST_DEPTH = 3          # task/<run>/<cell>/ is 2 (LAB024); deeper trees are rare, and each level costs a listdir
+NEST_DEPTH = 3          # task/<run>/<cell>/ is 2; deeper trees are rare, and each level costs a listdir
 
 
 def nested_calc_dirs(path, depth):
-    """path if it holds a calculation, else the calculation folders below it (I145: a batch kept at <run>/<cell>/),
+    """path if it holds a calculation, else the calculation folders below it (a batch kept at <run>/<cell>/),
     down to depth more levels. A calculation folder's own subfolders aren't searched."""
     if is_calc_dir(path):
         return [path]
@@ -270,7 +270,7 @@ def scan_qe_out(path):
             m["zeu"] = True
         elif s.startswith("freq (") and "[cm-1]" in s:
             # Each mode: "freq (    1) =  2.0 [THz] =  66.7 [cm-1]". The mode-symmetry summary repeats them rounded,
-            # "freq (  1 -  3) =  -1.2  [cm-1]   --> T_1u", with one "=" (LAB012's checks broke on it, 2026-10-20): skipped.
+            # "freq (  1 -  3) =  -1.2  [cm-1]   --> T_1u", with one "=" (checks broke on it, 2026-10-20): skipped.
             got = re.search(r"([-+]?\d*\.?\d+(?:[EeDd][-+]?\d+)?)\s*\[cm-1\]", s) if s.count("=") >= 2 else None
             f = float(got.group(1).replace("D", "E").replace("d", "e")) if got else None
             if f is not None and (m["freq_min"] is None or f < m["freq_min"]):
@@ -505,20 +505,43 @@ def runs_dft(script):
     return None
 
 
-def check_dir(calc_dir, kind="", jobs=()):
-    """jobs: the Slurm job ids whose outputs these are; rcc-stop-before's record must name one (any, when empty)."""
+def log_tail(calc_dir, lines=3):
+    """The folder's newest *.log: (name, its last non-empty lines, each cut to 160 characters), or None when there is
+    none. Only the last 8 kB are read: a long Python log costs nothing."""
+    logs = [p for p in glob.glob(os.path.join(calc_dir, "*.log")) if os.path.isfile(p)]
+    if not logs:
+        return None
+    path = max(logs, key=os.path.getmtime)
+    with open(path, "rb") as f:
+        f.seek(max(0, os.path.getsize(path) - 8192))
+        text = f.read().decode("utf-8", "replace")
+    return os.path.basename(path), [l.strip()[:160] for l in text.splitlines() if l.strip()][-lines:]
+
+
+def check_dir(calc_dir, kind="", jobs=(), exit_code=None):
+    """jobs: the Slurm job ids whose outputs these are; rcc-stop-before's record must name one (any, when empty).
+    exit_code: the job's Slurm exit code, named when a post-processing job didn't finish."""
     inputs = [] if os.path.isfile(os.path.join(calc_dir, "INCAR")) else qe_inputs(calc_dir)
     if not inputs and not os.path.isfile(os.path.join(calc_dir, "INCAR")) and not os.path.isfile(os.path.join(calc_dir, "OUTCAR")) \
-            and os.path.isfile(os.path.join(calc_dir, "job.sh")) and os.path.isfile(os.path.join(calc_dir, "done")):
-        # A post-processing job (e.g. rcc-structure --density on a CHGCAR too large for the login node): no VASP or QE
-        # inputs, its own job.sh, and the done marker job.sh writes at the end. A job.sh that runs VASP or QE isn't one:
-        # its calculations are somewhere calc_dirs didn't look (I145), so they went unchecked.
+            and os.path.isfile(os.path.join(calc_dir, "job.sh")):
+        # A post-processing job (rcc-structure --density on a CHGCAR too large for the login node, a Python script): no
+        # VASP or QE inputs, its own job.sh, and the done marker job.sh writes at the end. A job.sh that runs VASP or QE
+        # isn't one: its calculations are somewhere calc_dirs didn't look, so they went unchecked.
         code = runs_dft(os.path.join(calc_dir, "job.sh"))
         if code:
             return {"calc_type": "missing", "reasons": [
                 "job.sh runs {} but no calculation folder (INCAR or a QE <name>.in) was found within {} levels; "
                 "nothing was checked".format(code, NEST_DEPTH)]}
-        return {"calc_type": "post-processing", "reasons": [], "notes": ["Post-processing job (no VASP or QE inputs); done"]}
+        if os.path.isfile(os.path.join(calc_dir, "done")):
+            return {"calc_type": "post-processing", "reasons": [], "notes": ["Post-processing job (no VASP or QE inputs); done"]}
+        # Not finished: say so with what the job itself left, never an OUTCAR reason (2026-12-08: a Python-only figure
+        # job failed on a bad timeout call and the check said "No OUTCAR: VASP never ran").
+        tail = log_tail(calc_dir)
+        log = "no *.log in the folder" if not tail else "newest log {} is empty".format(tail[0]) if not tail[1] else \
+            "newest log {} ends: {}".format(tail[0], " | ".join(tail[1]))
+        return {"calc_type": "post-processing", "log_tail": tail and {"file": tail[0], "lines": tail[1]},
+                "reasons": ["Post-processing job (no VASP or QE inputs) ended without its done marker{}; {}".format(
+                    ", Slurm exit {}".format(exit_code) if exit_code else "", log)]}
     if inputs:
         result = check_qe_dir(calc_dir, inputs, jobs)
         if kind == "scaling":
@@ -572,15 +595,31 @@ def check_dir(calc_dir, kind="", jobs=()):
     return result
 
 
-def check(task_dir, job_id, sacct_state, exit_code, sub="", kind="", also=()):
-    """sub: the folder the job was submitted from (e.g. triage-1), whose calculations it ran.
+def check_script(job_dir, exit_code=""):
+    """A job of any program (task.json "code": "script"): it finished when job.sh wrote its `done` marker (job.sh writes
+    it last, so a crash or a time limit leaves none). Whether the result is right is the analysis's call. Not finished:
+    the reason quotes the job's newest log, as for a post-processing job."""
+    if os.path.isfile(os.path.join(job_dir, "done")):
+        return {"calc_type": "script", "reasons": [], "notes": ["done marker written"]}
+    tail = log_tail(job_dir)
+    log = "no *.log in the folder" if not tail else "newest log {} is empty".format(tail[0]) if not tail[1] else \
+        "newest log {} ends: {}".format(tail[0], " | ".join(tail[1]))
+    return {"calc_type": "script", "log_tail": tail and {"file": tail[0], "lines": tail[1]},
+            "reasons": ["job.sh didn't write its done marker{}; {}".format(
+                ", Slurm exit {}".format(exit_code) if exit_code else "", log)]}
+
+
+def check(task_dir, job_id, sacct_state, exit_code, sub="", kind="", also=(), code=""):
+    """sub: the folder the job was submitted from (e.g. triage-1), whose calculations it ran. code: the task's code;
+    "script" jobs are checked by check_script, the rest (VASP, QE; the DFT pack) by their outputs.
     kind: the task's kind ("scaling" runs don't need to converge). also: the other jobs submitted
     with this one (one approval, several sbatch lines), whose Slurm output counts too.
     "clean_stop": the job ended on its own (Slurm COMPLETED or FAILED, not TIMEOUT) and every calculation that
     didn't converge stopped cleanly before the time limit, with nothing else wrong."""
     calcs = []
-    for d in calc_dirs(os.path.join(task_dir, sub) if sub else task_dir):
-        r = check_dir(d, kind, [job_id] + list(also))
+    job_dir = os.path.join(task_dir, sub) if sub else task_dir
+    for d in [job_dir] if code == "script" else calc_dirs(job_dir):
+        r = check_script(d, exit_code) if code == "script" else check_dir(d, kind, [job_id] + list(also), exit_code)
         r["dir"] = os.path.relpath(d, task_dir)
         calcs.append(r)
     result = dict(calcs[-1])

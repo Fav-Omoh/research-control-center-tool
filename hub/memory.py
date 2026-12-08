@@ -20,7 +20,7 @@ it can be undone. Decisions are refused in any agent's run (Claude Code marks ev
     snapshots/projects/ each project page as the last nightly run saw it
     nightly.json        the nightly run: when it last ran, what it did, whether the seed was proposed (hub/nightly.py)
 
-  python3 hub/memory.py index --for <agent> [--project <slug>|all] [--code vasp|qe] [--cluster bouchet|expanse] [--tags]
+  python3 hub/memory.py index --for <agent> [--project <slug>|all] [--code script|vasp|qe] [--cluster <cluster>] [--tags]
       agents: all, labmaster, fock, hartree, researchers, setup, triage, analysis
   python3 hub/memory.py list [--archive]            every fact with its tags
   python3 hub/memory.py show <name>                 one fact in full (the archive too)
@@ -79,7 +79,7 @@ ROLES = ("setup", "triage", "analysis")              # a fact for one researcher
 DEFAULT_FOR = ("labmaster", "fock", "researchers")   # no reader ticked; Hartree only reads facts that name him
 WHO = {"labmaster": "lab master", "fock": "Fock", "hartree": "Hartree", "researchers": "researchers",
        "setup": "setup", "triage": "triage", "analysis": "analysis"}
-CODES = ("vasp", "qe")
+CODES = ("script", "vasp", "qe")
 CLUSTERS = tuple(site_config.CLUSTERS)                 # from site.env
 KINDS = ("add", "merge", "rewrite", "archive", "restore", "standards")
 FIELDS = ("name", "description", "for", "project", "code", "cluster", "created", "updated", "source")
@@ -284,7 +284,7 @@ def check_fact(fact, existing_ok=None):
 def tags(fact):
     t = []
     if fact.get("code"):
-        t.append({"vasp": "VASP", "qe": "QE"}[fact["code"]])
+        t.append({"vasp": "VASP", "qe": "QE"}.get(fact["code"], fact["code"].capitalize()))
     if fact.get("cluster"):
         t.append(fact["cluster"].capitalize())
     t.append("for " + ", ".join(WHO[w] for w in fact["for"]))

@@ -21,7 +21,9 @@ import deck as decks  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEBPDF = os.path.join(HERE, "hub", "tools", "webpdf")
-ANACONDA = os.path.expanduser("~/anaconda3/bin/python")
+# A Python with python-pptx and Pillow for the PowerPoint export: RCC_PPTX_PYTHON, else a conda install's, else this one.
+PPTX_PYTHON = next((p for p in [os.environ.get("RCC_PPTX_PYTHON") or ""] + [os.path.expanduser("~/{}/bin/python".format(d))
+                    for d in ("anaconda3", "miniconda3", "miniforge3")] if p and os.path.exists(p)), sys.executable)
 AUDIENCE = {"me": "for you", "group": "for advisor or group"}
 
 
@@ -45,7 +47,7 @@ def export(deck_id, fmt, port=8765):
         subprocess.run([WEBPDF, "http://127.0.0.1:{}/ui/deck-print.html?id={}".format(port, deck_id), part],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=240)
     else:
-        r = subprocess.run([ANACONDA, os.path.join(HERE, "hub", "export_pptx.py"), deck_id, part],
+        r = subprocess.run([PPTX_PYTHON, os.path.join(HERE, "hub", "export_pptx.py"), deck_id, part],
                            capture_output=True, text=True, timeout=240)
         if r.returncode:
             raise ValueError("PowerPoint export failed: " + (r.stderr.strip().splitlines() or ["?"])[-1][:200])

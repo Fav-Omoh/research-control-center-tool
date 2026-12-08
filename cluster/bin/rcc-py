@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Run a Python script from the task directory inside a sandbox (bubblewrap; Singularity on Expanse):
+# Run a Python script from the task directory inside a sandbox (bubblewrap, or Singularity where user namespaces are off):
 # the filesystem is read-only except the task directory, there is no network, and credentials
 # and POTCARs are hidden. Other tasks' folders and scratch outputs are readable, so analysis can
-# load their results (I048). For researchers (analysis, triage) that need numpy/scipy/matplotlib.
+# load their results. For researchers (analysis, triage) that need numpy/scipy/matplotlib.
 #   rcc-py <script.py> [args...]
 set -euo pipefail
 RCC_HOME="$(cd "$(dirname "$0")/.." && pwd -P)"
@@ -24,15 +24,18 @@ RUNS=""
 potcars() { find "$TASKS" "$TASK" ${RUNS:+"$RUNS"} -name 'POTCAR*' -type f 2>/dev/null | sort -u; }
 
 if [ "${RCC_SANDBOX:-bwrap}" = singularity ]; then
-  # Expanse: no user namespaces, so no bwrap. A Singularity jail gives the same guarantees:
-  # only the task dir (writable), the other tasks and scratch outputs (read-only) and /cm/shared
-  # (read-only, for the module Python) exist, no home directory, no network, and no POTCAR can be read.
+  # No user namespaces, so no bwrap. A Singularity jail gives the same guarantees: only the task dir (writable), the
+  # other tasks and scratch outputs (read-only) and the software tree the module Python lives in (RCC_SIF_RO_BINDS,
+  # read-only) exist, no home directory, no network, and no POTCAR can be read. local.env may set RCC_MODULE_INIT
+  # (the files that define `module`) and RCC_SINGULARITY_MODULE (the module that provides singularity).
   set +u
-  for f in /etc/profile.d/00-sdsc-modules.sh /etc/profile.d/modules.sh; do [ -f "$f" ] && . "$f"; done
+  for f in ${RCC_MODULE_INIT:-/etc/profile.d/modules.sh}; do [ -f "$f" ] && . "$f"; done
   module purge >/dev/null 2>&1
-  module load $RCC_PY_MODULES singularitypro >/dev/null 2>&1 || { echo "rcc-py: could not load $RCC_PY_MODULES" >&2; exit 1; }
+  module load $RCC_PY_MODULES ${RCC_SINGULARITY_MODULE:-} >/dev/null 2>&1 || { echo "rcc-py: could not load $RCC_PY_MODULES" >&2; exit 1; }
+  binds=()
+  for d in ${RCC_SIF_RO_BINDS:-}; do binds+=(--bind "$d:$d:ro"); done
   set -u
-  binds=(--bind /cm/shared:/cm/shared:ro --bind "$TASKS:$TASKS:ro")       # parents first, then the task over them
+  binds+=(--bind "$TASKS:$TASKS:ro")                                       # parents first, then the task over them
   binds+=(--bind "$RCC_HOME/config:$RCC_HOME/config:ro")                   # the lab's plot style (MATPLOTLIBRC)
   [ -n "$RUNS" ] && binds+=(--bind "$RUNS:$RUNS:ro")                       # large outputs of every task
   binds+=(--bind "$TASK:$TASK" --bind "$TASK/.rcc:$TASK/.rcc:ro")

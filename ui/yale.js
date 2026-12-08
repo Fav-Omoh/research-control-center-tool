@@ -1,5 +1,5 @@
-// Yale touches for the office: a Harkness Tower model, Handsome Dan, banners and pennants, the
-// Edward A. Bouchet portrait and a New Haven elm. Built from boxes and canvas text in Yale Blue (Dan
+// Yale touches for the office, on when site.env says RCC_THEME="yale": a Harkness Tower model, Handsome Dan, banners
+// and pennants. Built from boxes and canvas text in Yale Blue (Dan
 // alive is Kenney's Cube Pets dog, dressed here): no logos or downloaded images (Yale's shield and
 // wordmark are trademarks).
 import * as THREE from "three";
@@ -174,17 +174,28 @@ function handsomeDan(parent, x, z, y = 0) {
   return g;
 }
 
-// Handsome Dan alive, for the status lines (ui/cartoon.js): Kenney's Cube Pets dog (CC0) as Yale's bulldog, cream
-// with fawn ears and patches, a stub tail and a Yale-blue sweater with a white "Y". The pack colours everything from
+// The office dog, for the status lines (ui/cartoon.js): Kenney's Cube Pets dog (CC0) with a stub tail. In the Yale theme
+// (yale true) he is Handsome Dan, Yale's bulldog: cream with fawn ears and patches and a Yale-blue sweater with a white "Y". The pack colours everything from
 // one palette texture, a shaded 32 px column per colour (light at the top, darker below), and each part samples its
 // column at its own height. Moving a part's u to another column recolours it in the pack's own shading.
 // gltf: the loaded animal-dog.glb. Faces +z, feet at y 0, `height` tall. Returns the model and the parts that move.
 const COLUMN = (x) => (x + 16) / 512;                                         // u at the middle of the column at pixel x
 const FUR = COLUMN(160), CREAM = COLUMN(352), FAWN = COLUMN(288), WHITE = COLUMN(96);
-export function yaleDan(gltf) {
+export function officeDog(gltf, yale = true) {
   const root = gltf.scene.clone(true), hop = root.getObjectByName("root"), body = root.getObjectByName("body");
   const legs = ["leg-front-left", "leg-front-right", "leg-back-left", "leg-back-right"].map((n) => root.getObjectByName(n));
   for (const m of [body, ...legs]) m.geometry = m.geometry.clone();          // the cached model stays as it was
+  if (yale) dress(body, legs);
+  const tail = new THREE.Group();                                             // a stub, up from his back
+  tail.position.set(0, 1.0, -0.6);
+  tail.rotation.order = "YXZ";
+  tail.add(new THREE.Mesh(paint(new THREE.BoxGeometry(0.17, 0.17, 0.3).translate(0, 0, -0.12), yale ? CREAM : FUR, 0.55, 0.65), body.material));
+  body.add(tail);
+  root.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+  return { root, hop, body, legs, tail, height: 1.6, bodyY: body.position.y };
+}
+// Handsome Dan's colours and sweater.
+function dress(body, legs) {
   for (const l of legs) repaint(l.geometry, null, CREAM);
   // The body mesh holds the head too: the cube, ears, eyes, muzzle, tongue and two patches on his left flank.
   const pieces = parts(body.geometry), fur = pieces.filter((q) => (q.u === FUR && q.box.max.y > 0.9) || q.box.min.x > 0.63);
@@ -214,13 +225,6 @@ export function yaleDan(gltf) {
     y.add(bar);
   }
   body.add(sweater, rib, y);
-  const tail = new THREE.Group();                                             // a stub, up from his back
-  tail.position.set(0, 1.0, -0.6);
-  tail.rotation.order = "YXZ";
-  tail.add(new THREE.Mesh(paint(new THREE.BoxGeometry(0.17, 0.17, 0.3).translate(0, 0, -0.12), CREAM, 0.55, 0.65), body.material));
-  body.add(tail);
-  root.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
-  return { root, hop, body, legs, tail, height: 1.6, bodyY: body.position.y };
 }
 // A mesh's connected pieces: triangles that share a corner position, with their bounding box and palette column.
 function parts(geometry) {
@@ -296,31 +300,7 @@ function shade(geometry) {
   return geometry;
 }
 
-// Edward A. Bouchet: a silhouette portrait in a walnut frame, with a brass plaque.
-function bouchetPortrait(parent, x) {
-  const w = 0.44, h = 0.56, y = 0.86, z = 0.075;
-  const g = local(parent, x, y, z);
-  part(g, [w + 0.06, h + 0.06, 0.03], [0, 0, -0.016], WALNUT);
-  part(g, [w + 0.01, h + 0.01, 0.01], [0, 0, 0.002], BRASS, { roughness: 0.5 });
-  picture(parent, w, h, (ctx, W, H) => {
-    const bg = ctx.createRadialGradient(W / 2, H * 0.4, W * 0.1, W / 2, H * 0.45, W * 0.75);
-    bg.addColorStop(0, "#e9d9b8"); bg.addColorStop(1, "#b99a6a");
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = "#3b2a1c";                                                // bust silhouette: coat, neck, head
-    ctx.beginPath();
-    ctx.moveTo(W * 0.12, H); ctx.quadraticCurveTo(W * 0.16, H * 0.7, W * 0.38, H * 0.64);
-    ctx.lineTo(W * 0.62, H * 0.64); ctx.quadraticCurveTo(W * 0.84, H * 0.7, W * 0.88, H); ctx.closePath(); ctx.fill();
-    ctx.fillRect(W * 0.43, H * 0.5, W * 0.14, H * 0.16);
-    ctx.beginPath(); ctx.ellipse(W * 0.5, H * 0.38, W * 0.15, H * 0.15, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#f3ead8";                                                // white collar
-    ctx.beginPath(); ctx.moveTo(W * 0.41, H * 0.64); ctx.lineTo(W * 0.5, H * 0.76); ctx.lineTo(W * 0.59, H * 0.64); ctx.closePath(); ctx.fill();
-  }, [x, y, z + 0.009], 0, 192);
-  plaque(parent, [["EDWARD A. BOUCHET", 0.34, 0.33], ["Yale Ph.D., Physics, 1876", 0.26, 0.72]],
-         [x, y - h / 2 - 0.1, z - 0.005], 0, 0.42, 0.11);
-  return g;
-}
-
-// ---------- per-floor sets (called from office.js with its put() helper) ----------
+// ---------- sets (called from office.js with its put() helper) ----------
 
 export function yaleLobby(g) {
   harkness(g, 1.6, 0.55);                                                    // back wall, behind reception
@@ -344,12 +324,5 @@ export async function yaleHQ(g, { put }) {
   recolor(obj, { carpet: YALE_BLUE, carpetDarker: 0x0f2a4d });
 }
 
-export async function yaleBouchet(g, f, { put }) {
-  f.sub = "Yale · New Haven · named for Edward A. Bouchet, Yale Ph.D. in physics (1876), the first African American to earn a US doctorate";
-  bouchetPortrait(g, 2.8);
-  pennant(g, [8.55, 1.0, 0.075]);                                             // back wall, by the server room
-  const pot = local(g, 5.85, 0, 6.3);                                         // the Elm City: a potted elm
-  part(pot, [0.34, 0.26, 0.34], [0, 0.13, 0], 0x8a6b52);
-  const { obj } = await put(g, "nature", "tree_plateau", { x: 5.85, z: 6.3, y: 0.26, scale: 0.85, center: true });
-  recolor(obj, { leafsGreen: 0x5f8f3f, woodBark: 0x7a6a5a });                 // elm green, grey bark
-}
+// For a lab's own touches (ui/local.js).
+export { part, local, picture, plaque, pennant, recolor, WALNUT, BRASS };

@@ -916,7 +916,7 @@ def planned_qe(calc_dir, name):
         mesh = [int(x) for x in w[:3]]
         kmesh_n = mesh[0] * mesh[1] * mesh[2]
         # pw.x with nosym still folds k ~ -k (260 of a Gamma 8x8x8); noinv drops that too. Counting them here keeps
-        # scale_from off a symmetric record's reduction ratio (I136: BaTiO3 R3m rho-nosym sized as 105 k).
+        # scale_from off a symmetric record's reduction ratio (a rhombohedral rho-nosym run was once sized as 105 k).
         nk_irr = irreducible_for((structure["lattice"], structure["frac"], structure["elements"]) if structure else None,
                                  (mesh, [0.5 * (num(x, int) or 0) for x in w[3:6]]),
                                  nosym=system.get("nosym") is True, time_reversal=system.get("noinv") is not True)
@@ -1249,7 +1249,7 @@ def cmd_like(args):
         fmt_s(wall - estimates[0]["startup"]), fmt_s(estimates[0]["startup"]), fmt_s(wall), fmt_mem(mem)))
     print("request (x2 time, x1.5 memory): #SBATCH -t {}  --mem={}G".format(fmt_s(req_t)[:-3] + ":00", req_m))
     print("caveat: scaled from small-cell records on this cluster (same code and functional class); parallel "
-          "efficiency, NCORE/KPAR changes and SCF difficulty are not modelled. On Expanse 'shared', memory is billed.")
+          "efficiency, NCORE/KPAR changes and SCF difficulty are not modelled. A partition that bills memory bills it here too.")
 
 
 if __name__ == "__main__":

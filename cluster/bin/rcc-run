@@ -24,7 +24,7 @@ if [ -f "$TASK_DIR/.rcc/pid" ]; then
   if [ "${old_host:-$(hostname)}" = "$(hostname)" ]; then
     alive=$(kill -0 "$old_pid" 2>/dev/null && echo yes || echo no)
   else                                                    # the run is on the other login node: ask it (2026-12-06,
-    rc=0; ssh -o BatchMode=yes -o ConnectTimeout=5 "$old_host" "kill -0 $old_pid" >/dev/null 2>&1 || rc=$?   # (PRA004 got 3 at once)
+    rc=0; ssh -o BatchMode=yes -o ConnectTimeout=5 "$old_host" "kill -0 $old_pid" >/dev/null 2>&1 || rc=$?   # a task got 3 at once)
     alive=$([ $rc -eq 0 ] && echo yes || { [ $rc -eq 255 ] && echo unknown || echo no; })
     if [ "$alive" = unknown ] && tail -c 65536 "$TASK_DIR/.rcc/run.jsonl" 2>/dev/null | grep -q '"type":"result"'; then
       alive=no                                            # node unreachable, but its run had already finished
@@ -86,7 +86,7 @@ python3 "$RCC_HOME/station/lab_memory.py" "$ROLE" "$CODE" "$HOST_CLUSTER" "$PROJ
 # read and search. Writes stay confined to the task dir by hooks/guard.py.
 RCC_READ_DIRS=""
 [ -f "$RCC_HOME/config/local.env" ] && . "$RCC_HOME/config/local.env"
-# The Read tool renders PDF pages with poppler's pdftoppm: a module (Bouchet) or a conda env's bin (Expanse).
+# The Read tool renders PDF pages with poppler's pdftoppm: a module (RCC_PDF_MODULES) or a folder (RCC_PDF_PATH).
 [ -n "${RCC_PDF_PATH:-}" ] && export PATH="$PATH:$RCC_PDF_PATH"
 if [ -n "${RCC_PDF_MODULES:-}" ]; then
   set +u

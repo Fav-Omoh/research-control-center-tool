@@ -77,7 +77,7 @@ RELAX_IN = SCF_IN.replace("'scf'", "'relax'")
 VCRELAX_IN = SCF_IN.replace("'scf'", "'vc-relax'").replace("/\nATOMIC_SPECIES", "/\n&IONS\n/\n&CELL\n   press_conv_thr = 0.1\n/\nATOMIC_SPECIES")
 HSE_IN = SCF_IN.replace("occupations = 'fixed'", "occupations = 'fixed', input_dft = 'hse', nqx1 = 3, nqx2 = 3, nqx3 = 3")
 NSCF_IN = SCF_IN.replace("'scf'", "'bands'")
-PH_IN = """phonons of SrTiO3
+PH_IN = """phonons of ZnO
 &inputph
   prefix = 'sto', outdir = './outdir', tr2_ph = 1.0d-16, epsil = .true.
   ldisp = .true., nq1 = 2, nq2 = 2, nq3 = 2, fildyn = 'sto.dyn'
@@ -253,7 +253,7 @@ def ph_out(nq_done, bad=0):
                     "          Effective charges (d Force / dE) in cartesian axis with asr applied: \n"
         body += "\n     Diagonalizing the dynamical matrix\n\n     freq (    1) =      {} [THz] =    {} [cm-1]\n".format(
             "-3.0" if k == 3 else "2.0", "-100.07" if k == 3 else "66.71")
-        # ph.x then sums the modes up by symmetry, with one "=" per line (it broke the check on LAB012)
+        # ph.x then sums the modes up by symmetry, with one "=" per line (it once broke the check)
         body += "\n     Mode symmetry, O_h (m-3m)  point group:\n\n     freq (  1 -  3) =        {}  [cm-1]   --> T_1u G_15  G_4- I\n".format(
             "-100.1" if k == 3 else "66.7")
     body += "\n     No convergence has been achieved \n" * bad
@@ -442,7 +442,7 @@ pq = usage.planned_qe(os.path.join(ROOT, "pw-scf"), "scf.in")
 expect("pw.x plan: 6x6x6 mesh, 20 irreducible points in Pm-3m", pq["kmesh"] == 216 and pq["nk_irr"] == 20 and pq["natoms"] == 5, pq)
 ph_hse = usage.planned_qe(folder("hse-plan", {"scf.in": HSE_IN}), "scf.in")
 expect("hybrid plan: class and EXX q-pairs", ph_hse["class"] == "hybrid" and ph_hse["pairs"] == 27, ph_hse["class"])
-# I136: nosym keeps time reversal (260 of a Gamma 8x8x8, as BaTiO3 rho-nosym ran), noinv drops it
+# nosym keeps time reversal (260 of a Gamma 8x8x8, as a rhombohedral rho-nosym run had), noinv drops it
 sym_in = lambda flags, mesh="8 8 8": SCF_IN.replace("occupations = 'fixed'", "occupations = 'fixed', " + flags).replace("6 6 6 0 0 0", mesh + " 0 0 0")
 pn = usage.planned_qe(folder("nosym-plan", {"scf.in": sym_in("nosym = .true.")}), "scf.in")
 expect("pw.x plan with nosym: 260 points of a Gamma 8x8x8 (time reversal only)",
@@ -459,7 +459,7 @@ expect("rcc-usage plan with nosym from a symmetric record: 260 k and says no sym
 e = plan.estimate(os.path.join(ROOT, "pw-scf"), [pw_rec])[0]
 expect("rcc-usage plan with symmetry: no such note", e.get("nk") == 20 and e.get("no_symfree") is False, e)
 
-# Array splits (plan.job_groups): PRB002's case arms name a cell (CELL=p333) and the steps are built as $CELL/$S;
+# Array splits (plan.job_groups): ZEO002's case arms name a cell (CELL=p333) and the steps are built as $CELL/$S;
 # folder lists and NAME=(...) arrays indexed by the array id still read as before.
 jg = os.path.join(ROOT, "groups")
 fake = [{"dir": os.path.join(jg, c, s)} for c in ("p333", "erti", "pair-up") for s in ("relax", "scf", "dos")]
@@ -507,7 +507,7 @@ at = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t))
 expect("an earlier step's report doesn't count for a run that wrote none",
        station.report_status(rd, "analysis", since=at(time.time() - 600)) == "NO_REPORT")
 expect("a report written during the step counts", station.report_status(rd, "analysis", since=at(then - 60)) == "NEEDS_DECISION")
-# A later step appends a part with its own Status line; the last one counts (2026-12-06, PRA006: part 1 said READY,
+# A later step appends a part with its own Status line; the last one counts (2026-12-06, MOF006: part 1 said READY,
 # part 3 NEEDS_DECISION with two decisions for the user).
 ap = folder("appended-report", {
     "REPORT-analysis.md": "# REPORT: T, analysis (part 1)\nStatus: READY\n\n## Summary\nPart 1.\n\n---\n"
@@ -518,7 +518,7 @@ ap = folder("appended-report", {
 expect("report status: an appended part's Status line wins over part 1's", station.report_status(ap, "analysis") == "NEEDS_DECISION")
 expect("report status: a bold Status line is read", station.report_status(ap, "setup") == "BLOCKED")
 expect("report status: a Status line without a status word is NO_REPORT", station.report_status(ap, "triage") == "NO_REPORT")
-# The lab master's own report fixes after his review keep his card and its choices (2026-12-07, LAB024's ENCUT and
+# The lab master's own report fixes after his review keep his card and its choices (2026-12-07: a card's ENCUT and
 # EDIFFG choices vanished from the desk while his report fix ran).
 fx = folder("fixes-since-review", {"REVIEW-labmaster.md": "# REVIEW\n"})
 rv = time.time() - 600
@@ -534,8 +534,11 @@ meta["steps"][1].update(reason=by_him, ended=None)
 expect("fixes since review: his fix still running counts", station.fixes_since_review(fx, meta))
 expect("fixes since review: nothing after the review is not 'fixes only'", not station.fixes_since_review(fx, {"steps": [before]}))
 expect("fixes since review: no review, no", not station.fixes_since_review(ap, meta))
+# a Status with a bold value counts too ("Status: **BLOCKED**").
+expect("report status: a bold status word is read", station.report_status(
+    folder("bold-value", {"REPORT-analysis.md": "Status: **BLOCKED**\n"}), "analysis") == "BLOCKED")
 
-# Frozen jobs (2026-12-06, LAB024: an OOM-killed VASP process left the job RUNNING for 20 h with nothing written).
+# Frozen jobs (2026-12-06: an OOM-killed VASP process left the job RUNNING for 20 h with nothing written).
 now = time.time()
 station.scratch_runs = lambda: os.path.join(ROOT, "scratch")
 real_cpu_activity, real_in_queue = station.cpu_activity, station.in_queue
@@ -561,7 +564,7 @@ expect("frozen: nothing written for 5 h", set(station.frozen_jobs(frozen_task("f
                                                                   "703", {"elapsed": "06:00:00"}, now=now)) == {"703"})
 fa = frozen_task("frozen-array", {"slurm-704_0.out": ("DAV\n", 0.01), "slurm-704_1.out": (OOM_LOG, 4)}, 0.01)
 expect("frozen: only the OOM element of an array", set(station.frozen_jobs(fa, "704", {"elapsed": "05:00:00"}, now=now)) == {"704_1"})
-# PRB002's erba (2026-12-06): a crash in the log, then silence, while Slurm said RUNNING for 9 h.
+# ZEO002's erba (2026-12-06): a crash in the log, then silence, while Slurm said RUNNING for 9 h.
 CRASH_LOG = "erba/relax: no OUTCAR, retrying once\nFortran runtime error: Cannot open file 'CHGCAR': No such device\nError termination. Backtrace:\n"
 cr = frozen_task("frozen-crash", {"slurm-710_2.out": (CRASH_LOG, 0.5)}, 0.4)
 got = station.frozen_jobs(cr, "710", {"elapsed": "00:40:00"}, now=now)
@@ -584,7 +587,7 @@ for c, age in (("a", 0.02), ("b", 5)):
     os.utime(os.path.join(sd, "OUTCAR"), (now - age * 3600,) * 2)
 got = station.frozen_jobs(et, "720", {"elapsed": "06:00:00"}, now=now)
 expect("frozen: the quiet element is flagged although its neighbour still writes", set(got) == {"720_1"} and "own folders" in got.get("720_1", ""), got)
-# A quiet job whose CPUs are busy is computing (2026-12-07, PRA007: pw.x bands write nothing until a k-point is done,
+# A quiet job whose CPUs are busy is computing (2026-12-07, MOF007: pw.x bands write nothing until a k-point is done,
 # flagged after 3 h with every core busy), or spinning in an MPI hang, so it gets QUIET_BUSY_HOURS.
 qb = frozen_task("frozen-busy", {"slurm-730.out": ("x\n", 5)}, 5)
 station.cpu_activity = lambda ids, now, queue=None: {i: "busy" for i in ids}
@@ -596,7 +599,7 @@ expect("frozen: the first look at a quiet job's CPU waits a cycle", not station.
 station.cpu_activity = lambda ids, now, queue=None: {i: "idle" for i in ids}
 got = station.frozen_jobs(qb, "730", {"elapsed": "06:00:00"}, now=now)
 expect("frozen: quiet 5 h with idle CPUs is flagged", set(got) == {"730"} and "isn't growing" in got["730"], got)
-# An array runs while any element does; its finished elements aren't judged (PRA005's 0 and 1 finished at 03:44 and
+# An array runs while any element does; its finished elements aren't judged (MOF005's 0 and 1 finished at 03:44 and
 # 03:46 and were flagged at 03:55).
 done_el = frozen_task("frozen-finished", {"slurm-750_0.out": (OOM_LOG, 5), "slurm-750_1.out": ("x\n", 5)}, 5)
 station.in_queue = lambda bases: {"750_1": "752"}
@@ -635,7 +638,7 @@ station.mark_frozen(ft, {"700_5": "oom"})
 expect("frozen: a job Ada kept running isn't flagged again",
        not station.load_json(os.path.join(ft, ".rcc", "task.json"), {}).get("frozen"))
 
-# One station at a time (2026-12-06: two ran on Bouchet's two login nodes for hours). A throwaway run folder, so a
+# One station at a time (2026-12-06: two ran on Alpha's two login nodes for hours). A throwaway run folder, so a
 # deploy's self-test never touches the live station's heartbeat.
 real_run = station.RUN
 station.RUN = os.path.join(ROOT, "run-test")
@@ -654,7 +657,7 @@ expect("one station: a heartbeat older than this station's start doesn't count",
 station.RUN = real_run
 
 # A researcher is active while its process lives, whatever its log says (2026-12-06: claude -p wrote a "result" line
-# at the usage limit and carried on; PRA004 got three researchers at once).
+# at the usage limit and carried on; MOF004 got three researchers at once).
 import subprocess  # noqa: E402
 rs = folder("run-state", {".rcc/run.jsonl": '{"type":"result","result":"You\'ve hit your 5-hour limit"}\n'})
 open(os.path.join(rs, ".rcc", "pid"), "w").write("{} {}\n".format(os.getpid(), station.HOST))
@@ -685,8 +688,26 @@ got = station.launch(lt_task, meta, "analysis", "do it", "Follow-up requested", 
 expect("launch: a refused start is deferred, no step recorded, no brief left behind",
        got is False and meta["steps"] == [] and not os.listdir(os.path.join(lt_task, ".rcc", "steps")), (got, meta["steps"]))
 station.RCC_RUN = real_rcc_run
+# an analysis that ends READY while the task's jobs run leaves the task waiting on them, not done (LIGA004,
+# 2026-12-07: array 36096193's relax elements ran on while the desk showed done and offered Accept).
+rf = folder("finished-jobs-live", {"REPORT-analysis.md": "Status: READY\n",
+                                   ".rcc/run.jsonl": '{"type":"result","result":"done"}\n',
+                                   ".rcc/jobs.tsv": "36096193\t2026-12-07T20:00:00\tsbatch job.sh (approved by Ada)\n"})
+def finish(jobs, report="Status: READY\n"):
+    open(os.path.join(rf, "REPORT-analysis.md"), "w").write(report)
+    meta = {"id": "finished-jobs-live", "status": "working", "steps": [{"n": 3, "role": "analysis", "started": None}]}
+    station.researcher_finished(rf, meta, "finished", {"jobs": jobs, "queue": []}, dict(station.DEFAULTS))
+    saved = station.load_json(os.path.join(rf, ".rcc", "task.json"), {})
+    return meta["status"] if saved.get("status") == meta["status"] else "not saved"
+expect("finished READY: a running job keeps the task job_running", finish({"36096193": {"state": "RUNNING"}}) == "job_running")
+expect("finished READY: a job sacct hasn't listed yet counts as running", finish({}) == "job_running")
+expect("finished READY: its jobs ended and checked, the task is done",
+       finish({"36096193": {"state": "COMPLETED", "handled": True}}) == "done")
+expect("finished READY: a cancelled job (handled) doesn't hold it", finish({"36096193": {"state": "RUNNING", "handled": True}}) == "done")
+expect("finished: a question for Ada still waits on her while jobs run",
+       finish({"36096193": {"state": "RUNNING"}}, "Status: NEEDS_DECISION\n") == "waiting_owner")
 
-# Ledger and estimates (2026-12-06, PRC002's re-relax: its vacuum series never reached the ledger because vac2/job.sh
+# Ledger and estimates (2026-12-06, PRZ002's re-relax: its vacuum series never reached the ledger because vac2/job.sh
 # lists folders relative to vac2/, and the planner sized the relax from another molecule with 20 assumed ionic steps).
 lt = folder("ledger-task", {"vac2/job.sh": "#SBATCH --array=0-2\nDIRS=(g12 g14 g18)\nN=${DIRS[$SLURM_ARRAY_TASK_ID]}\n",
                             ".rcc/jobs.tsv": "500\t2026-12-06T12:24\tsbatch vac2/job.sh (approved by Ada)\n"})
@@ -700,10 +721,10 @@ os.utime(os.path.join(qt, "b", "scf.out"), (now - 60,) * 2)
 got = usage.element_dirs(qt, "501", ["a", "b"], {"0": {"end": end(3590)}, "1": {"end": end(70)}})
 expect("ledger: QE folders (no OUTCAR) matched to elements by their .out times", got == {"0": "a", "1": "b"}, got)
 rec = lambda task, ionic, scf, calc="relax": {"task": task, "calc": calc, "run": {"ionic_steps": ionic, "scf_steps": scf}}
-bulk = [rec("PRD001", 4, 60), rec("LAB010", 6, 70), rec("LAB019", 5, 64), rec("X", 1, 20, "static")]
-plan_relax = {"calc": "relax", "nsw": 200, "code": "qe"}                  # PRC002's relax-g18 sets nstep = 200
-fam = [rec("PRC001", 70, 1287), rec("X", 1, 20, "static")]
-steps, how = usage.planned_steps(plan_relax, bulk + [rec("PRC001", 70, 1287)], family=fam)
+bulk = [rec("PRQ001", 4, 60), rec("LAB010", 6, 70), rec("LAB019", 5, 64), rec("X", 1, 20, "static")]
+plan_relax = {"calc": "relax", "nsw": 200, "code": "qe"}                  # PRZ002's relax-g18 sets nstep = 200
+fam = [rec("PRZ001", 70, 1287), rec("X", 1, 20, "static")]
+steps, how = usage.planned_steps(plan_relax, bulk + [rec("PRZ001", 70, 1287)], family=fam)
 expect("estimate: ionic steps from the same system's relaxation (70), not the ledger's bulk median",
        "70 ionic steps (as this system" in how, how)
 steps, how = usage.planned_steps(dict(plan_relax, nsw=50), bulk, family=fam)
@@ -715,6 +736,17 @@ expect("estimate: same cell recognised (34 atoms, same box)",
        plan.same_cell(p_cell, {"system": {"natoms": 34, "volume_A3": 17930.0, "encut_eV": 1360.0}}))
 expect("estimate: another molecule or box is not the same cell",
        not plan.same_cell(p_cell, {"system": {"natoms": 92, "volume_A3": 15557.0, "encut_eV": 1360.0}}))
+
+# "script" tasks (any program): finished when Slurm says COMPLETED and job.sh wrote its done marker.
+sd = folder("script-task", {"job.sh": "#!/bin/bash\nset -e\npython3 train.py\ntouch done\n", "train.py": "print(1)\n"})
+r = vasp_check.check(sd, "701", "COMPLETED", "0:0", code="script")
+expect("script: no done marker is not finished", not r["converged"] and "done marker" in " ".join(r["reasons"]), r["reasons"])
+open(os.path.join(sd, "done"), "w").close()
+r = vasp_check.check(sd, "701", "COMPLETED", "0:0", code="script")
+expect("script: COMPLETED with its done marker is finished", r["converged"] and r["calc_type"] == "script", r)
+r = vasp_check.check(sd, "702", "TIMEOUT", "0:15", code="script")
+expect("script: a time limit isn't finished, even with a marker left from before", not r["converged"], r["reasons"])
+expect("script: the summary says so", vasp_check.summary(vasp_check.check(sd, "701", "COMPLETED", "0:0", code="script")).startswith("Converged (script)"))
 
 shutil.rmtree(ROOT)
 print("\n{} failure(s), python {}".format(len(failures), sys.version.split()[0]))

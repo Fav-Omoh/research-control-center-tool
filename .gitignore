@@ -16,6 +16,7 @@ notebooks/
 docs/guide/shots/
 docs/guide/*.pdf
 **/.system-prompt.md
+**/.settings.json
 
 # Third-party assets (Kenney kits, music, sounds; sources in assets/music/CREDITS.md)
 assets/
@@ -34,6 +35,7 @@ hub/lab/state/
 hub/lab/memory/runs/
 hub/lab/memory/cluster/
 hub/lab/auto-review.json
+hub/lab/review-hold.json
 hub/lab/requests.json
 hub/literature/last-run.txt
 hub/literature/.*

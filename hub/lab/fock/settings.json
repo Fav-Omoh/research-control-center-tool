@@ -12,7 +12,7 @@
       "Bash(hub/fock remember:*)"
     ],
     "deny": [
-      "Read(~/Documents/NewPOTCAR/**)",
+      "Read({{PRIVATE_DIR}}/**)",
       "Read(~/.ssh/**)",
       "Read(~/.claude/.credentials.json)",
       "Read(~/.claude.json)",

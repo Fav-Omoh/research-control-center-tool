@@ -3,9 +3,9 @@
 
 Projects group tasks (T0xx) and reading lists (L0xx). The lab master keeps each project's page,
 hub/lab/projects/<slug>.md, and uses these commands through hub/rcc:
-    hub/rcc lab project list | show <slug> | new <slug> "<title>" "<goal>" --code <CODE> | link <slug> BTO016 L004 ... | status <slug> active|paused
+    hub/rcc lab project list | show <slug> | new <slug> "<title>" "<goal>" --code <CODE> | link <slug> SIL016 L004 ... | status <slug> active|paused
     hub/rcc lab project code <slug> <CODE>         the user changes a project's code (only before its first task)|done
-    hub/rcc lab lit propose --project <slug> [--task BTO016] "<search request>" "<why the project needs it>"
+    hub/rcc lab lit propose --project <slug> [--task SIL016] "<search request>" "<why the project needs it>"
     hub/rcc lab lit suggestions | lit handled <L004> <n> ["note"]
 Proposals become cards on the user's desk; nothing is searched until the user sends it to Hartree.
 """
@@ -18,7 +18,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import board  # noqa: E402  (shares its lock, stamps and task resolution)
-import taskid  # noqa: E402  (each project's code names its tasks: BTO001, BTO002, ...)
+import taskid  # noqa: E402  (each project's code names its tasks: SIL001, SIL002, ...)
 import site_config  # noqa: E402
 
 HERE = board.HERE
@@ -72,7 +72,7 @@ def new_project(slug, title, goal, code):
     """code: the project's task prefix (2 to 5 capital letters), suggested by the lab master; the user can change it until
     the project's first task exists (set_code)."""
     if not SLUG.match(slug or ""):
-        raise ValueError("Slugs are lowercase words joined by dashes, like dopant-site-energies.")
+        raise ValueError("Slugs are lowercase words joined by dashes, like vacancy-formation.")
     code = taskid.check_code(code)
     with board.editing(INDEX, {"projects": {}}) as idx:
         if slug in idx["projects"]:
@@ -96,7 +96,7 @@ def full_list(ref):
 
 
 def link(slug, refs):
-    """Put tasks (BTO016) and reading lists (L004) in a project; each belongs to one project only."""
+    """Put tasks (SIL016) and reading lists (L004) in a project; each belongs to one project only."""
     done = []
     with board.editing(INDEX, {"projects": {}}) as idx:
         if slug not in idx["projects"]:

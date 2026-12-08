@@ -1,8 +1,8 @@
-"""Synthetic BaTiO3-like cell for ui/structure-test.html: a spin density (Ti d_z2-like lobes, negative O halo) and a
+"""Synthetic perovskite (ABO3) cell for ui/structure-test.html: a spin density (Ti d_z2-like lobes, negative O halo) and a
 bonding difference (bond charge minus slightly larger O spheres). No real CHGCAR with ISPIN 2 survives on the clusters.
 Rebuild (in a scratch folder, never ui/): python3 make_fixture.py, then
-  rcc-structure src/iface/CHGCAR -o bto.vasp --density --minus src/part/CHGCAR --max-points 8000
-bto.moments.json is a hand-written noncollinear example (Ti and one O)."""
+  rcc-structure src/iface/CHGCAR -o abo3.vasp --density --minus src/part/CHGCAR --max-points 8000
+abo3.moments.json is a hand-written noncollinear example (Ti and one O)."""
 import math
 a = 4.0; N = 40
 atoms = [("Ba", (0, 0, 0)), ("Ti", (.5, .5, .52)), ("O", (.5, .5, 0)), ("O", (.5, 0, .5)), ("O", (0, .5, .5))]
@@ -32,7 +32,7 @@ def spin(p):
     return s
 def write(path, fns):
     out = open(path, "w")
-    out.write("BaTiO3 synthetic\n 1.0\n {0:.6f} 0 0\n 0 {0:.6f} 0\n 0 0 {0:.6f}\n Ba Ti O\n 1 1 3\nDirect\n".format(a))
+    out.write("ABO3 synthetic\n 1.0\n {0:.6f} 0 0\n 0 {0:.6f} 0\n 0 0 {0:.6f}\n Ba Ti O\n 1 1 3\nDirect\n".format(a))
     for _, q in atoms: out.write(" %.6f %.6f %.6f\n" % q)
     for b, fn in enumerate(fns):
         if b: out.write("  0.000  1.000  0.000  0.000  0.000\n")

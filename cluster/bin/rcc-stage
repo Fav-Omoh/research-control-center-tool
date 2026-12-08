@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run calculations in scratch while the task folder stays in project space (Expanse).
+# Run calculations in scratch while the task folder stays in project space.
 # Called from job.sh (never by researchers):
 #   RUN=$(rcc-stage in scf bands)   copy task/<dir> inputs to $RCC_SCRATCH_RUNS/<task>/<dir>, print that root
 #   rcc-stage out scf bands         copy small outputs back to task/<dir>

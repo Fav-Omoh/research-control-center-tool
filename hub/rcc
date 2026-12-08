@@ -15,7 +15,7 @@
 #   hub/rcc <cluster> standards-sync         copy hub/lab/STANDARDS.md, systems/ and memory/cluster/ to the cluster
 #   hub/rcc <cluster> cancel <task> "<reason>"  stop a task's jobs (no triage follows; task becomes cancelled)
 #   hub/rcc <cluster> allow-untested <task>  the user's override: this task may run on an unconverged system
-#   hub/rcc <cluster> put-review <task>      upload results/<task>/REVIEW-labmaster.md
+#   hub/rcc <cluster> put-review <task>      upload results/<task>/REVIEW-labmaster.md (held while its researcher runs)
 #   hub/rcc <cluster> cif <cod-id> <draft> [file]  download + check a COD structure into a draft
 #   hub/rcc <cluster> cod-search "<formula>" [--sg "<space group>"]  COD entries + citation counts
 #   hub/rcc <cluster> view <task> [file]     open a task's structure in VESTA on this Mac
@@ -25,7 +25,7 @@
 #   hub/rcc lab project|lit ...              projects and literature proposals (hub/projects.py)
 #   hub/rcc lab library list|show|add|tag|untag ...   the paper library (hub/library.py)
 #   hub/rcc <cluster> put-paper <task> <pid> copy a library PDF into the task's refs/ for its researchers
-# Needs an open SSH connection: run `ssh <cluster>` once in Terminal first (Duo).
+# Needs an open SSH connection: run `ssh <cluster>` once in Terminal first (with its two-factor login).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 [ -f "$HERE/site.env" ] && . "$HERE/site.env"   # this lab's owner, accounts and places (stays on this Mac)
@@ -70,7 +70,7 @@ standards_gate() {
     || { echo "Couldn't read $1's task.json" >&2; exit 1; }
 }
 
-# A bare task number (BTO003, LAB012, or an older T013) means that task's folder, from the lab-wide ledger;
+# A bare task number (SIL003, LAB012, or an older T013) means that task's folder, from the lab-wide ledger;
 # anything else is kept.
 full_task() {
   if [[ "$1" =~ ^([A-Z]{2,5}[0-9]{3}|T[0-9]{3}[a-z]?)$ ]]; then
@@ -85,7 +85,7 @@ case "$CMD" in
   cif|cod-search) ;;  # these only need the internet
   *)
     if ! ssh -O check "$CLUSTER" 2>/dev/null; then
-      echo "No open connection to $CLUSTER. Open Terminal and run: ssh $CLUSTER  (approve Duo)," >&2
+      echo "No open connection to $CLUSTER. Open Terminal and run: ssh $CLUSTER  (and its two-factor login)," >&2
       echo "(connect to the cluster's VPN first if it needs one off campus)." >&2
       exit 1
     fi ;;
@@ -130,11 +130,22 @@ case "$CMD" in
                           || echo "Accepted; the station marks $task done within a few seconds." ;;
   fetch)
     task="$(full_task "${3:?task name}")"
-    mkdir -p "$HERE/results/$task"
-    rsync -a --include='REPORT-*.md' --include='REVIEW-*.md' --include='analysis/***' --exclude='*' \
-      "$CLUSTER:$RCC/tasks/$task/" "$HERE/results/$task/"
+    dest="$HERE/results/$task"
+    mkdir -p "$dest"
+    # --update: never replace a newer local file. The lab master writes REVIEW-labmaster.md here and then uploads it
+    # (put-review); a run cut off in between lost its review to the cluster's older copy at the next fetch
+    # (2026-12-03). CARD.json lives only here: the filter never fetches it.
+    rsync -a --update --include='REPORT-*.md' --include='REVIEW-*.md' --include='analysis/***' --exclude='*' \
+      "$CLUSTER:$RCC/tasks/$task/" "$dest/"
     echo "Copied to results/$task/:"
-    ls -R "$HERE/results/$task" ;;
+    ls -R "$dest"
+    # Still different after the fetch: the local review is newer and the cluster doesn't have it.
+    if [ -f "$dest/REVIEW-labmaster.md" ]; then
+      remote="$(ssh "$CLUSTER" "f=$RCC/tasks/$task/REVIEW-labmaster.md; [ -f \$f ] && md5sum < \$f" 2>/dev/null | cut -d' ' -f1 || true)"
+      if [ "$remote" != "$(md5 -q "$dest/REVIEW-labmaster.md")" ]; then
+        python3 "$HERE/hub/reviewhold.py" kept "$CLUSTER" "$task" >&2 || true     # held, or upload it
+      fi
+    fi ;;
   inbox)
     ssh "$CLUSTER" "$RCC/bin/rcc-station inbox ${*:3}" ;;
   context)
@@ -151,16 +162,16 @@ case "$CMD" in
     scp -q "$pdf" "$CLUSTER:$RCC/tasks/$task/refs/$pid.pdf"
     echo "Copied to $task/refs/$pid.pdf; researchers read it with the Read tool." ;;
   put-review)
+    # Held while the task's researcher runs; the hub uploads it when the run ends (hub/reviewhold.py).
     task="$(full_task "${3:?task name}")"
-    scp -q "$HERE/results/$task/REVIEW-labmaster.md" "$CLUSTER:$RCC/tasks/$task/REVIEW-labmaster.md"
-    echo "Review uploaded to $task." ;;
+    exec python3 "$HERE/hub/reviewhold.py" put "$CLUSTER" "$RCC" "$task" ;;
   cif)
     python3 "$HERE/hub/cif_tool.py" "${3:?COD id}" "$HERE/hub/drafts/${4:?draft name}" ${5:+"$5"} ;;
   run)
     task="$(full_task "${3:?task name}")"; role="${4:?role}"; text="${5:?instructions}"
     stamp="$(date +%Y%m%d-%H%M%S)"
     # Who asked, for the step's record: the lab master's own runs (report-only fixes, by his role) set RCC_LABMASTER,
-    # and the desk keeps showing his card's choices while they run (2026-12-07: LAB024's vanished).
+    # and the desk keeps showing his card's choices while they run (2026-12-07: a card's choices vanished while one ran).
     by="$OWNER via the hub"; [ -n "${RCC_LABMASTER:-}" ] && by="the lab master via the hub"
     python3 -c 'import json,sys; print(json.dumps({"action": "run", "task": sys.argv[1], "role": sys.argv[2], "instructions": sys.argv[3], "requested_by": sys.argv[4]}))' \
       "$task" "$role" "$text" "$by" | ssh "$CLUSTER" "cat > $RCC/run/inbox/$stamp-run-$task.json && touch $RCC/run/poke"

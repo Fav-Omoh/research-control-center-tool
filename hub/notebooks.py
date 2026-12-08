@@ -18,6 +18,7 @@ viewer's exports from rcc-structure are small by construction).
 import base64
 import glob
 import hashlib
+import shutil
 import json
 import os
 import re
@@ -37,7 +38,9 @@ TEAMS = [["Kohn", "Sham", "Perdew", "Burke", "Ernzerhof", "Becke", "Hohenberg", 
          ["Kresse", "Hafner", "Vanderbilt", "Payne", "Car", "Parrinello", "Hedin", "Furthmüller"],
          ["Slater", "Wigner", "Seitz", "Bloch", "Mott", "Hubbard", "Anderson", "Pople"]]
 NAMES = {c: TEAMS[n % len(TEAMS)] for n, c in enumerate(CLUSTERS)}
-JUPYTER = os.path.expanduser("~/anaconda3/bin/jupyter")
+JUPYTER = next((p for p in [os.environ.get("RCC_JUPYTER") or ""] + [os.path.expanduser("~/{}/bin/jupyter".format(d))
+                for d in ("anaconda3", "miniconda3", "miniforge3")] if p and os.path.exists(p)),
+               shutil.which("jupyter") or "jupyter")        # RCC_JUPYTER, a conda install's, else PATH
 ROLE_ORDER = {"setup": 0, "triage": 1, "analysis": 2}
 built_status = globals().get("built_status", {})   # task -> status at the last HTML build; kept across the hub's per-minute reload
 

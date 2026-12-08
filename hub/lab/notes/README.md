@@ -7,3 +7,4 @@ prompt is built): the lab's own words, kept out of the shared tool. `{{OWNER}}` 
 - `codes.md`: the lab master's Choosing the code section (the lab's systems so far, validation series).
 - `fock-codes.md`: Fock's notes on codes and clusters.
 - `system-pages.md`: the lab master's model system pages, for a new system's page.
+- `builder.md`: the Builder chat's pointers to this lab's worked examples (talks, plot data).

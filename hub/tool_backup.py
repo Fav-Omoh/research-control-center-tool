@@ -44,13 +44,14 @@ DEST = os.environ.get("RCC_TOOL_REPO") or os.path.expanduser("~/research-control
 TOOL_DIRS = ("app/", "ui/", "cluster/", "setup/", "hpc-dft/", "opus/", ".claude/skills/rcc-setup/")
 SKILL = ("setup/rcc-setup", ".claude/skills/rcc-setup")         # where the setup skill lives here, and where it's published
 TOOL_FILES = {".gitignore", "LICENSE", "README.md", "ARCHITECTURE.md", "BOUNDARIES.md", "site.example.env",
-              "hub/lab/builder/ROLE.md", "hub/lab/builder/settings.json",
+              "hub/lab/builder/ROLE.md", "hub/lab/builder/settings.json", "hub/lab/builder/CHAT.md",
+              "hub/lab/builder/chat-settings.json",
               "hub/lab/ROLE.md", "hub/lab/settings.json", "hub/lab/guard.py", "hub/lab/test_guard.py",
               "hub/lab/fock/ROLE.md", "hub/lab/fock/settings.json", "hub/lab/fock/guard.py",
               "hub/literature/ROLE.md", "hub/literature/settings.json", "hub/literature/guard.py",
               "hub/lab/nightly/ROLE.md", "hub/lab/nightly/settings.json", "hub/lab/notes/README.md"}
 NEVER = re.compile(r"^(results/|cluster/tasks/|hub/drafts/|hub/library/|site\.env$)|"
-                   r"^cluster/config/clusters/(?!.*\.example\.(env|md)$).*\.(env|md)$|board\.json$|\.pdf$")
+                   r"^cluster/config/clusters/(?!cluster\.example\.)|board\.json$|\.pdf$|^ui/local\.js$")
 MUSIC_SAMPLES = ("holizna-tokyo-sunset.m4a", "bach-goldberg-aria.mp3")   # two tracks to start with (CREDITS.md: the rest)
 ASSET_DOCS = ("assets/music/CREDITS.md", "assets/sfx/CREDITS.md")
 BINARY = (".glb", ".gltf", ".bin", ".png", ".jpg", ".mp3", ".m4a", ".wav", ".ogg")

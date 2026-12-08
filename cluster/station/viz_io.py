@@ -26,7 +26,7 @@ trajectory; steps without positions show in the energy history only.
 Densities are reduced by a box average (width f, centred on every f-th point, periodic), so the cell's mean and the
 integrated charge are kept. Reading a large CHGCAR is heavy for a login node: outside a Slurm job the inputs may be
 at most LOGIN_MAX_MB in total and get LOGIN_CPU_S of CPU time; larger ones run in a small Slurm job (one core).
-Python 3.6 compatible, stdlib only (the station's python3 on Expanse has no usable numpy).
+Python 3.6 compatible, stdlib only (some clusters' system python3 has no usable numpy).
 """
 import json
 import math
@@ -483,7 +483,7 @@ def run_label(path):
     else:
         parts = d.split(os.sep)
         rel = os.sep.join(p for p in parts[-2:] if p)
-        m = [k for k, p in enumerate(parts) if re.match(r"^(?:[A-Z]{2,5}\d{3}|T\d{3})", p)]   # a task folder (BTO001-..., LAB003-...)
+        m = [k for k, p in enumerate(parts) if re.match(r"^(?:[A-Z]{2,5}\d{3}|T\d{3})", p)]   # a task folder (SIL001-..., LAB003-...)
         if m:
             rel = os.sep.join(parts[m[-1] + 1:]) or "."
     name = os.path.basename(full)

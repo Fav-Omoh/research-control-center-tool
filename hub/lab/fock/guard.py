@@ -17,8 +17,14 @@ import sys
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 LAB = os.path.realpath(os.environ.get("RCC_LAB_DIR") or os.path.join(HERE, "hub", "lab"))
 NOTES = os.path.join(LAB, "questions")
+sys.path.insert(0, os.path.join(HERE, "hub"))
+try:
+    import site_config                                  # RCC_PRIVATE_DIRS: folders on this Mac no agent reads
+    PRIVATE_DIRS = list(site_config.PRIVATE_DIRS)
+except Exception:
+    PRIVATE_DIRS = []
 SECRETS = [os.path.realpath(os.path.expanduser(p)) for p in
-           ("~/.ssh", "~/.claude/.credentials.json", "~/.claude.json", "~/Documents/NewPOTCAR", "~/.aws", "~/.netrc")]
+           ["~/.ssh", "~/.claude/.credentials.json", "~/.claude.json", "~/.aws", "~/.netrc"] + PRIVATE_DIRS]
 PRIVATE = [os.path.join(LAB, "board.json"), os.path.realpath(os.path.join(HERE, "hub", "lab", "board.json"))]
 
 

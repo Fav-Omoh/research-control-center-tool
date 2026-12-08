@@ -12,6 +12,7 @@ import { openGallery } from "./gallery.js?v=20261207a";
 import { openUsage, usageChip } from "./usage.js?v=20261207a";
 import { openFock, unseen as fockUnseen } from "./fock.js?v=20261207a";
 import { openHartree } from "./hartree.js?v=20261207a";
+import { openBuilder } from "./builder.js?v=20261208b";
 import { openMemory } from "./memory.js?v=20261207a";
 import { openOutline } from "./outline.js?v=20261207a";
 import { startMath } from "./math.js?v=20261207a";
@@ -19,9 +20,11 @@ import { startAttach } from "./attach.js?v=20261207a";
 startMath();                                                      // $...$ in any text becomes a formula (KaTeX)
 startAttach();                                                    // 📎 images in messages to Fock, Hartree and the lab master
 import { projectsHTML, projectsMeta, wireProjects, refreshOpenProject } from "./projects.js?v=20261207a";
-import { yaleLobby, yaleHQ, yaleBouchet } from "./yale.js?v=20261205d";
-import { handsomeDan, notices } from "./cartoon.js?v=20261019a";
+import { yaleLobby, yaleHQ } from "./yale.js?v=20261208a";
+import { handsomeDan, notices } from "./cartoon.js?v=20261208a";
 import { SITE, isOwner } from "./site.js?v=20261207a";                  // the owner's name and the clusters (site.env)
+const YALE = SITE.theme === "yale";                                       // site.env RCC_THEME: the Yale touches
+const LOCAL = SITE.local ? await import("./local.js?v=" + Date.now()).catch(() => null) : null;   // the lab's own (ui/local.js)
 
 const KIT = {
   furniture: "/assets/kenney-furniture-kit/Models/GLTF format/",
@@ -100,7 +103,7 @@ const closed = (t) => t.status === "done" || t.status === "cancelled";   // fini
 // said "1 active" while the panel said idle). A task left at "job on the cluster" after its jobs ended is stuck.
 // The same states as hub/timeline.py's LIVE. SUBMITTED: just approved, before the station's next check (up to 3 min)
 // has Slurm's first report; a record with no state yet counts too (the station reads it as PENDING). Leaving SUBMITTED
-// out showed "job check failed" for the minutes after each approval (2026-12-06, PRB001).
+// out showed "job check failed" for the minutes after each approval (2026-12-06).
 const LIVE_JOB = new Set(["SUBMITTED", "PENDING", "CONFIGURING", "RUNNING", "COMPLETING", "REQUEUED", "SUSPENDED"]);
 const liveJobs = (d, t) => (d?.jobs || []).filter((j) => j.task === t.id && (!j.state || LIVE_JOB.has(j.state)));
 // Stuck: hub/ui_state.py mark_stuck (a check error, or no live job for 10 min, past the station's 3-min checks).
@@ -179,7 +182,7 @@ setPanel((new URLSearchParams(location.search).get("panel") || localStorage.getI
 // When the office code changes on disk, reload (unless the user is typing), so updates arrive without ⌘R.
 const typing = () => { const el = document.activeElement;           // a text box, date or menu has focus
   return el?.tagName === "TEXTAREA" || el?.tagName === "SELECT" || (el?.tagName === "INPUT" && ["text", "date"].includes(el.type)); };
-const uiStamp = async () => (await Promise.all(["/ui/office.js", "/ui/office.html", "/ui/night.css", "/ui/board.js", "/ui/projects.js", "/ui/deck.js", "/ui/library.js", "/ui/gallery.js", "/ui/usage.js", "/ui/fock.js", "/ui/hartree.js", "/ui/metro.js", "/ui/structure.js", "/ui/yale.js", "/ui/constellation.js", "/ui/cartoon.js"].map((u) =>
+const uiStamp = async () => (await Promise.all(["/ui/office.js", "/ui/office.html", "/ui/night.css", "/ui/board.js", "/ui/projects.js", "/ui/deck.js", "/ui/library.js", "/ui/gallery.js", "/ui/usage.js", "/ui/fock.js", "/ui/hartree.js", "/ui/builder.js", "/ui/metro.js", "/ui/structure.js", "/ui/yale.js", "/ui/constellation.js", "/ui/cartoon.js"].map((u) =>
   fetch(u, { method: "HEAD", cache: "no-store" }).then((r) => r.headers.get("Last-Modified")).catch(() => null)))).join("|");
 uiStamp().then((first) => setInterval(async () => {
   const now = await uiStamp();
@@ -405,7 +408,7 @@ document.addEventListener("pointerdown", () => {
   audio.ctx.resume().catch(() => {});
 }, { capture: true });
 
-// Handsome Dan brings each status line into the scene (ui/cartoon.js); his switch is in the left menu. His model
+// The office dog (Handsome Dan in the Yale theme) brings each status line into the scene (ui/cartoon.js); his switch is in the left menu. His model
 // loads now, in the background, so he's ready for the first click.
 const dan = handsomeDan({ scene, camera, renderer, model: load("pets", "animal-dog"), route: danRoute, view: () => focus, sound });
 
@@ -622,7 +625,7 @@ async function lobby(f) {
     box(g, [x1 - x0, 1.25, 0.04], [(x0 + x1) / 2, 0.62, D - 0.02], 0xd8eef7, { transparent: true, opacity: 0.18, depthWrite: false });
   box(g, [W, 0.03, 0.04], [W / 2, 1.25, D - 0.02], 0xd5dbe3);
   sign(g);
-  yaleLobby(g);                                             // Harkness model, Handsome Dan, banners
+  if (YALE) yaleLobby(g);                                   // Harkness model, Handsome Dan, banners
   jobs.push(put(g, "furniture", "rugDoormat", { x: 3.3, z: 6.1, y: 0.05 }));
   // Reception, directory, lobby screen.
   jobs.push(put(g, "furniture", "deskCorner", { x: 2.0, z: 2.0 }));
@@ -694,7 +697,7 @@ async function clusterFloor(f) {
     jobs.push(put(g, "furniture", "radio", { x: 0.55, z: 0.25, y: 0.44 }));
     pot(9.2, 6.2);
     jobs.push(put(g, "nature", "tree_oak_fall", { x: 8.95, z: 5.95, y: 0.26, scale: 0.75 }));
-    if (f.id === "bouchet") jobs.push(yaleBouchet(g, f, { put }));   // Yale's Bouchet: his portrait, a pennant, a potted elm
+    if (LOCAL?.floor) jobs.push(LOCAL.floor(g, f, { put }));       // the lab's own touches for this floor (ui/local.js)
     for (const [x, z] of [[8.2, 6.4], [8.5, 6.6]]) box(g, [0.18, 0.14, 0.18], [x, 0.12, z], 0xe07a2e); // pumpkins
   } else {                           // California: bright lounge, plants, palms, surfboard, smoothie bar
     jobs.push(put(g, "furniture", "loungeDesignSofa", { x: 0.2, z: 5.1, rot: Math.PI / 2 }));
@@ -975,7 +978,7 @@ async function hqFloor(f) {
   hq.fockGlow.position.set(tx, f.y + 0.57, tz - 0.25);                          // his laptop's screen
   hq.fockGlow.visible = false;
   g.add(hq.fockGlow);
-  jobs.push(yaleHQ(g, { put }));                               // Yale pennant, print and rug
+  if (YALE) jobs.push(yaleHQ(g, { put }));                     // Yale pennant, print and rug
   hq.live = group(f.y, f.group);
   await Promise.all(jobs);
 }
@@ -1195,7 +1198,7 @@ const FAST = PARAMS.get("wander") === "fast";                     // ?wander=fas
 const AISLE_Z = [0.55, 2.93, 5.25];                               // behind row 1, between the rows, in front of row 2
 const AISLE_X = [0.95, 2.8, 4.6, 6.4, 8.07];                      // left wall, the gaps between desk columns, by the racks
 const MAX_AWAY = 2;                                               // per floor at once
-const walkers = new Map();                                        // "bouchet3" → state of that researcher
+const walkers = new Map();                                        // "alpha3" → state of that researcher
 if (FAST) window.rccWalkers = walkers;                            // test handle
 const awayCount = Object.fromEntries(SITE.clusters.map((c) => [c.id, 0]));
 let wanderClock = 0;
@@ -1323,9 +1326,9 @@ function stepWalkers(dt) {
 
 // Researchers travel by lift between their desk and the lobby break spots. While a commuter body is
 // on its way it stands in for the seated (or lobby) figure; on arrival the normal figure takes over.
-const commuters = new Map();                                        // "bouchet3" → trip state
-const seenAt = new Map();                                           // "bouchet3" → "desk" | "lobby"
-const breakSlot = new Map();                                        // "bouchet3" → index into BREAK_SPOTS
+const commuters = new Map();                                        // "alpha3" → trip state
+const seenAt = new Map();                                           // "alpha3" → "desk" | "lobby"
+const breakSlot = new Map();                                        // "alpha3" → index into BREAK_SPOTS
 const nearestAisle = (z) => AISLE_Z.reduce((a, b) => (Math.abs(b - z) < Math.abs(a - z) ? b : a));
 function commutePlan(c, fromChair, via = []) {
   const steps = [], walk = (q) => steps.push({ type: "walk", x: q.x, z: q.z });
@@ -2038,6 +2041,7 @@ async function doAction(body, button) {
     ok = !!j.ok;
     doAction.last = j;                                               // e.g. a new search's list, for Hartree's window
     if (j.board && prev) Object.assign(prev, { board: j.board, open_items: j.open_items });   // board edits show at once
+    if (j.ok && j.open?.builder) openBuilderWindow(j.open.builder);    // Send to builder on an open item
     toast(j.message || (j.ok ? "Done." : "That didn't work."), j.ok);
     if (j.ok) {
       sound("confirmation_001", 0.5);
@@ -2085,7 +2089,7 @@ function renderPanel(state, labText = lab.tag ? lab.tag.element.querySelector(".
               `When it's reviewed and the system page says converged, Create appears here.</div>` : ""));
       if (i.gate_override) b.push(`<button data-act="create-override" title="Creates this one task on an unconverged system; task.json records your override">Create anyway</button>`);
     } else if (i.kind === "plan") b.push(`<button class="primary" data-act="create">Create task</button>`);
-    else if (i.kind === "frozen") {                                    // station.py mark_frozen (2026-12-06, LAB024)
+    else if (i.kind === "frozen") {                                    // station.py mark_frozen (2026-12-06)
       const fz = i.frozen || {};
       b.push(`<div class="err">Looks frozen (flagged ${esc((fz.since || "").slice(5, 16).replace("T", " "))}, cluster time): ${esc(fz.why || "")}. ` +
         `Job ${esc((fz.jobs || []).join(", "))}. It holds its cores until its time limit unless stopped.</div>`);
@@ -2106,7 +2110,7 @@ function renderPanel(state, labText = lab.tag ? lab.tag.element.querySelector(".
     else if (!["setup", "triage"].includes(i.role)) {                 // after an analysis nothing new is submitted
       b.push(`<button class="primary" data-act="accept">Accept results</button>`);
       b.push(`<button data-act="open-reply">Reply</button>`);
-    } else if (!i.submit_dir) {                                      // the station can't tell which job script (I042)
+    } else if (!i.submit_dir) {                                      // the station can't tell which job script
       b.push(`<div class="err">Can't approve here: ${esc(i.submit_why || "the station named no job script")}</div>`);
       b.push(`<button class="primary" data-act="open-reply">Reply to researcher</button>`);
     } else if (i.gate) {                                               // outside the lab standards: only the user overrides
@@ -2146,6 +2150,8 @@ function renderPanel(state, labText = lab.tag ? lab.tag.element.querySelector(".
   let html = `<div class="toast"></div><div class="hdr"><h1>Research Control Center</h1><span class="live"></span>${usageChip(state.usage)}</div>` +
     `<div class="hd-bar">` +
     ico("💬", "Fock: talk a question through with your thinking partner" + (fockNew ? ` (${fockNew} new)` : ""), "data-fock", fockNew || "") +
+    ico("🛠️", "Builder: Claude Code in the office" + (state.builder?.waiting ? ` (${state.builder.waiting} waiting for your OK)` : state.builder?.working ? ` (${state.builder.working} at work)` : ""),
+        "data-builder", state.builder?.waiting || "") +
     ico("🧠", "Lab memory: the lab's shared memory, and the changes waiting for you" + (memCount ? ` (${memCount} waiting)` : ""), "data-memory", memCount || "") +
     ico("📚", "Library: the papers you keep, their PDFs and the lab master's notes", "data-library") +
     ico("🖼️", "Images: the images and PDFs you attached to messages", "data-images") +
@@ -2380,7 +2386,7 @@ function renderPanel(state, labText = lab.tag ? lab.tag.element.querySelector(".
   const fresh = lists.filter((l) => l.status === "ready" && !seen.has(l.id)).length;
   let litBody = "";
   if (api.token && openCards.has("lit-ask")) litBody += `<div class="card lit-ask">${picker("__litproj", "No project", false)}<small style="margin:6px 0 6px">Paste or drop links to papers you like. Hartree checks each paper exists and says why it fits; he doesn't summarize.</small>` +
-      `<div class="reply" style="margin-top:0"><textarea data-attach="hartree:new" placeholder="e.g. Experimental optical gaps of cubic SrTiO3; HSE06 benchmarks for perovskite oxides">${esc(drafts.__lit || "")}</textarea>` +
+      `<div class="reply" style="margin-top:0"><textarea data-attach="hartree:new" placeholder="e.g. Experimental band gaps of zinc oxide; benchmarks of hybrid functionals against GW">${esc(drafts.__lit || "")}</textarea>` +
       `<div class="actions"><button class="primary" data-lit title="Hartree asks a question or two first">Send</button>` +
       `<button data-lit-now title="No questions: he searches at once and lists what he assumed">Search now</button><button data-toggle="lit-ask">Cancel</button></div></div></div>`;
   else if (api.token) litBody += `<div class="actions" style="margin:0 0 7px"><button data-toggle="lit-ask">Ask Hartree for papers…</button>` +
@@ -2405,7 +2411,7 @@ function renderPanel(state, labText = lab.tag ? lab.tag.element.querySelector(".
     const live = tasks.filter((t) => !closed(t)), done = tasks.filter(closed);
     const active = tasks.filter((t) => isActive(d, t)).length;
     // A task whose jobs ended but which still says "job on the cluster": the station's check broke or never ran
-    // (LAB012, 2026-10-20). Say so, with its error, and offer Recheck (hub/rcc recheck).
+    // (2026-10-20). Say so, with its error, and offer Recheck (hub/rcc recheck).
     const stuck = (t) => (stuckJob(d, t) ? `<span class="err">Its jobs have ended but the station never checked them${(t.check_error || t.station_error)?.detail ? `: ${esc(clip((t.check_error || t.station_error).detail, 90))}` : ""}.</span>` +
       (api.token ? ` <button class="mini" data-recheck="${esc(t.id)}" data-cluster="${f.id}" title="The station checks its last jobs again and routes the task (hub/rcc ${f.id} recheck)">Recheck</button>` : "") : "");
     const row = (t) => `<div class="row" data-floor="${f.id}"><span class="dot" style="background:${hex(stuckJob(d, t) ? 0xd99a1e : STATUS_COLOR[t.status] ?? 0x9aa3b2)}"></span>
@@ -2574,6 +2580,8 @@ function renderPanel(state, labText = lab.tag ? lab.tag.element.querySelector(".
   panelEl.querySelector("[data-images]")?.addEventListener("click", (e) => { e.preventDefault(); openGallery({ post: fockPost,
     openAgent: (o) => (o.fock ? openFockWindow(o.fock) : o.hartree ? openHartreeWindow(o.hartree) : null) }); });
   panelEl.querySelector("[data-fock]")?.addEventListener("click", (e) => { e.preventDefault(); openFockWindow(); });
+  panelEl.querySelector("[data-builder]")?.addEventListener("click", (e) => { e.preventDefault(); openBuilderWindow(); });
+  panelEl.querySelectorAll("[data-builder-open]").forEach((b) => { b.onclick = (e) => { e.stopPropagation(); openBuilderWindow(b.dataset.builderOpen); }; });
   panelEl.querySelector("[data-memory]")?.addEventListener("click", (e) => { e.preventDefault(); openMemoryWindow(); });
   panelEl.querySelectorAll("[data-open]").forEach((b) => { b.onclick = (e) => { e.preventDefault(); doAction({ action: "open", file: b.dataset.open }, b); }; });
   panelEl.querySelectorAll("button[data-toggle]").forEach((b) => {
@@ -2665,9 +2673,9 @@ function agent(who, out) {
   out.y = byId.hq.y + 1.3;
   return out;
 }
-// Handsome Dan's way in and his spot on each view, as [x, y, z] points from his door: out of the lift and down the
+// The office dog's way in and his spot on each view, as [x, y, z] points from his door: out of the lift and down the
 // clear strip by the right edge to the front corner on each floor (the lobby's bean bags start at z 5.1); in the
-// whole-building view out of the front door, down the step and round to the plaza beside his statue. The spots are
+// whole-building view out of the front door, down the step and round to the plaza (beside his statue in the Yale theme). The spots are
 // clear of furniture, of everyone's walks and of the courier's path.
 function danRoute(view) {
   if (view === "all") {
@@ -2693,6 +2701,10 @@ function openMemoryWindow(card) {
   if (open) return card && open.memorySelect?.(card);
   openMemory(() => prev, { post: fockPost, card, onChange: () => { if (prev) renderPanel(prev); setTimeout(poll, 1500); },
                            openAgent: (o) => (o.fock ? openFockWindow(o.fock) : o.hartree ? openHartreeWindow(o.hartree) : null) });
+}
+// The builder chat (ui/builder.js): from the side panel and Send to builder on an open item.
+function openBuilderWindow(chat) {
+  openBuilder(() => prev, { post: fockPost, chat, onChange: () => { if (prev) renderPanel(prev); setTimeout(poll, 1500); } });
 }
 function openFockWindow(thread) {
   openFock(() => prev, { post: fockPost, thread, onChange: () => { if (prev) renderPanel(prev); setTimeout(poll, 1500); } });
@@ -2733,7 +2745,7 @@ async function poll() {
       poll.demoCard ||= await (await fetch(`/results/${task}/CARD.json`, { cache: "no-store" })).json();
       s.inbox.unshift({ kind: "decision", cluster: SITE.clusters.at(-1).id, task, role: "analysis", report_status: "READY", demo: true,
                         text: "Results for LAB014 are in", card: { ...poll.demoCard, source: "lab master", decided: {},
-                        milestones: [{ title: "ZrO2 on Si: first interface model", done: 2, total: 3 }] } });
+                        milestones: [{ title: "Si defects: first vacancy model", done: 2, total: 3 }] } });
       text = JSON.stringify(s);
     } else if (PARAMS.has("demo")) {
       const s = JSON.parse(text);
@@ -2807,7 +2819,7 @@ const addButton = (text, onclick, id) => {
 };
 [["all", "Whole building"], ...FLOORS.slice().reverse().map((f) => [f.id, f.name])].forEach(([id, text]) =>
   addButton(text, () => { frame(id); sound("select_001", 0.3); }, id));
-// Settings (2026-12-05: "move these controls to the side bar ... with emoji"): sound effects, music, Handsome Dan
+// Settings (2026-12-05: "move these controls to the side bar ... with emoji"): sound effects, music, the office dog
 // and night mode, as emoji at the foot of the panel, dim when off. A click says what changed beside them for a moment.
 const NIGHT_ICON = { auto: "🌗", on: "🌙", off: "☀️" };
 const NIGHT_SAYS = { auto: "follows your Mac", on: "always night", off: "always day" };   // also the note after a click
@@ -2817,7 +2829,7 @@ function settingsRow() {
   const b = (key, glyph, on, title) => `<button class="set-ico${on ? "" : " off"}" data-set="${key}" title="${esc(title)}">${glyph}</button>`;
   return b("sound", audio.on ? "🔊" : "🔇", audio.on, `Sound effects: ${audio.on ? "on" : "off"}`) +
     b("music", "🎵", music.mode !== "off", `Music: ${music.mode} (click for ${nextMusic()})`) +
-    b("dan", "🐶", dan.on, `Handsome Dan: ${dan.on ? "on" : "off"} (he brings you the status lines)`) +
+    b("dan", "🐶", dan.on, `${dan.name}: ${dan.on ? "on" : "off"} (he brings you the status lines)`) +
     b("night", NIGHT_ICON[nightMode()], true, `Night mode: ${nightMode()}, ${NIGHT_SAYS[nightMode()]} (click to change)`) +
     `<span class="set-note">${esc(settingsNote)}</span>`;
 }
@@ -2845,7 +2857,7 @@ document.getElementById("panel").addEventListener("click", (e) => {
   } else if (what === "dan") {
     dan.on = !dan.on;
     if (dan.on) dan.show("On duty: I'll bring you the status lines.", true);
-    paintSettings(`Dan ${dan.on ? "on duty" : "off"}`);
+    paintSettings(`${dan.name} ${dan.on ? "on duty" : "off"}`);
   } else if (what === "night") {                                  // auto (the Mac's setting) -> on -> off
     const next = NIGHT_MODES[(NIGHT_MODES.indexOf(nightMode()) + 1) % NIGHT_MODES.length];
     localStorage.setItem("rcc-night", next);

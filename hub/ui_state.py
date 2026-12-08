@@ -26,6 +26,7 @@ import site_config
 import memory
 import taskid
 import usage
+import builder                 # the builder chat (hub/builder.py)
 import importlib
 importlib.reload(site_config)  # first: the helpers below read the owner and the clusters from it
 importlib.reload(board)        # the hub reloads this file on every refresh; reload its helpers with it,
@@ -38,6 +39,7 @@ importlib.reload(readinglists)
 importlib.reload(timeline)
 importlib.reload(memory)
 importlib.reload(usage)
+importlib.reload(builder)
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLUSTERS = site_config.CLUSTERS              # each cluster's kit folder, from site.env
@@ -106,7 +108,7 @@ def inbox_items(floors):
             if err:                                 # why, Try again, and whether Claude is signed in there now
                 items[-1].update({"run_error": err, "retry": t.get("retry"),
                                   "signed_in": (data.get("claude") or {}).get("signed_in")})
-            if t["last_role"] in ("setup", "triage"):       # the folder whose job.sh Approve submits (I042)
+            if t["last_role"] in ("setup", "triage"):       # the folder whose job.sh Approve submits
                 items[-1].update({"submit_dir": t.get("submit_dir"), "submit_why": t.get("submit_why"), "resources": t.get("resources"),
                                   "gate": systems.task_gate(t)})   # an unconverged system: Approve needs the user's override
     for cluster, data in floors.items():          # jobs running outside the lab standards: the user cancels or keeps them
@@ -117,7 +119,7 @@ def inbox_items(floors):
                               "report_status": t["report_status"], "gate": why,
                               "text": "{} has a job running outside the lab standards".format(t["id"])})
     for cluster, data in floors.items():          # a running job the station thinks is frozen: the user stops it or keeps it
-        for t in data.get("tasks", []):           # (station.py mark_frozen, 2026-12-06: LAB024 sat 20 h after an OOM kill)
+        for t in data.get("tasks", []):           # (station.py mark_frozen, 2026-12-06: a job sat 20 h after an OOM kill)
             fz = t.get("frozen") if t.get("status") == "job_running" else None
             if fz and not fz.get("stopped"):
                 items.append({"cluster": cluster, "task": t["id"], "kind": "frozen", "role": t["last_role"],
@@ -441,7 +443,7 @@ def auto_review_state():
 
 # A task at "job on the cluster" whose jobs are no longer live is stuck once the station has had time to check them:
 # right after an approval its jobs are SUBMITTED, and right after they end the station picks them up within its 3-min
-# cycle, so neither is a failure (2026-12-06: PRB001 showed "job check failed" just after approval). Stuck: the
+# cycle, so neither is a failure (2026-12-06: a task showed "job check failed" just after approval). Stuck: the
 # station kept a check error, or no live job for STUCK_AFTER. The first-seen times survive the hub's per-minute reload.
 STUCK_AFTER = 600
 STUCK_SEEN = globals().get("STUCK_SEEN", {})
@@ -617,6 +619,7 @@ def build():
         "memory": memory_state(),                  # the lab's memory (hub/memory.py): cards waiting for the user
         "usage": usage_state(),                    # Claude usage limits (hub/usage.py), for the side panel
         "builds": board.load(os.path.join(board.LAB, "builds.json"), {}),   # the builder's changes (hub/build.py)
+        "builder": builder.summary(),              # the builder chat: approvals waiting, chats at work, items with a chat
         "notebook": {"entries": entries,
                      "updated": time.strftime("%Y-%m-%d %H:%M",
                                               time.localtime(os.path.getmtime(notebook)))

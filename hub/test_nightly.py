@@ -11,16 +11,16 @@ import sys
 import tempfile
 import unittest
 os.environ["RCC_SITE_ENV"] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                         "site.example.env")   # the example lab (bouchet, expanse), not this one
+                                         "site.example.env")   # the example lab (alpha, beta), not this one
 import site_config  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT_MARKS = ("CLAUDECODE", "RCC_LABMASTER", "RCC_FOCK_THREAD", "RCC_LIT_LIST", "RCC_TASK_DIR")
-NOTEBOOK = f"""## {site_config.OWNER}'s conventions (Bouchet, VASP)
+NOTEBOOK = f"""## {site_config.OWNER}'s conventions (Alpha, VASP)
 
 - ENCUT 520 eV for oxides.
 
-## {site_config.OWNER}'s conventions (Quantum ESPRESSO, from their Expanse runs)
+## {site_config.OWNER}'s conventions (Quantum ESPRESSO, from their Beta runs)
 
 - ecutwfc from SSSP precision.
 
@@ -75,7 +75,7 @@ class NightlyTest(unittest.TestCase):
         self.lab = tempfile.mkdtemp(prefix="rcc-nightly-test-")
         os.makedirs(os.path.join(self.lab, "projects"))
         for rel, text in (("NOTEBOOK.md", NOTEBOOK), ("STANDARDS.md", "# Standards\n\n## Cutoffs\n\nConverge them.\n"),
-                          ("projects/er-batio3.md", "# Er in BaTiO3\n\nNext: the 4x4x4 cell.\n")):
+                          ("projects/dopants-zno.md", "# Dopants in ZnO\n\nNext: the 4x4x4 cell.\n")):
             with open(os.path.join(self.lab, rel), "w") as f:
                 f.write(text)
         self.reply = os.path.join(self.lab, "reply.txt")
@@ -142,9 +142,9 @@ class NightlyTest(unittest.TestCase):
         self.m.save_json(self.m.NIGHTLY, {"seeded": "2026-12-01"})
         first = self.n.run(force=True)
         self.assertEqual((first["status"], first["pages"]), ("nothing new", []))   # the first scan takes snapshots
-        page = os.path.join(self.lab, "projects", "er-batio3.md")
+        page = os.path.join(self.lab, "projects", "dopants-zno.md")
         with open(page, "w") as f:
-            f.write("# Er in BaTiO3\n\nNext: the 5x5x5 cell.\n")
+            f.write("# Dopants in ZnO\n\nNext: the 5x5x5 cell.\n")
         second = self.n.run(force=True)
         self.assertEqual(second["pages"], ["P0001"])
         self.assertFalse(os.path.exists(self.claude + ".args"))         # nothing new: no model run
@@ -156,7 +156,7 @@ class NightlyTest(unittest.TestCase):
         self.assertIn("4x4x4", read(page))
         self.assertEqual(self.n.run(force=True)["pages"], [])           # the undo isn't listed as a change
         with open(page, "w") as f:
-            f.write("# Er in BaTiO3\n\nNext: 6x6x6.\n")
+            f.write("# Dopants in ZnO\n\nNext: 6x6x6.\n")
         pid = self.n.run(force=True)["pages"][0]
         with open(page, "a") as f:
             f.write("More.\n")
@@ -167,10 +167,10 @@ class NightlyTest(unittest.TestCase):
 
     def test_suggestions_are_used_or_dismissed(self):
         self.m.save_json(self.m.NIGHTLY, {"seeded": "2026-12-01", "last": "2026-12-01T03:00:00"})
-        a = self.m.suggest("triage", "QE on Expanse needs mpirun", "T032 died", task="T032")
+        a = self.m.suggest("triage", "QE on Beta needs mpirun", "T032 died", task="T032")
         b = self.m.suggest("fock", f"{site_config.OWNER} likes tables", "thread x")
-        self.answer({"cards": [{"kind": "add", "fact": {"description": "QE on Expanse runs with mpirun, not srun",
-                                                        "for": ["researchers"], "code": "qe", "cluster": "expanse"},
+        self.answer({"cards": [{"kind": "add", "fact": {"description": "QE on Beta runs with mpirun, not srun",
+                                                        "for": ["researchers"], "code": "qe", "cluster": "beta"},
                                 "why": "T032", "sources": [a], "suggestions": [a]}],
                      "dismissed": [{"id": b, "why": "a one-off"}], "summary": "One lesson."})
         state = self.n.run(force=True)
@@ -184,10 +184,10 @@ class NightlyTest(unittest.TestCase):
 
     def test_closed_items_that_facts_name(self):
         self.m.save_json(self.m.NIGHTLY, {"seeded": "2026-12-01", "last": "2026-12-01T03:00:00"})
-        name, _ = self.m.remember("Launch QE with mpirun on Expanse until I086 is fixed")
+        name, _ = self.m.remember("Launch QE with mpirun on Beta until I086 is fixed")
         self.m.remember("Another fact about nothing in particular")
         items = {"items": [
-            {"id": "I086", "status": "done", "closed": "2026-12-02T10:00:00", "text": "Expanse QE launch line", "note": "fixed in expanse.md"},
+            {"id": "I086", "status": "done", "closed": "2026-12-02T10:00:00", "text": "Beta QE launch line", "note": "fixed in beta.md"},
             {"id": "I090", "status": "done", "closed": "2026-12-02T10:00:00", "text": "unrelated", "note": ""},
             {"id": "I091", "status": "open", "text": "still open"}]}
         self.m.save_json(os.path.join(self.lab, "open-items.json"), items)

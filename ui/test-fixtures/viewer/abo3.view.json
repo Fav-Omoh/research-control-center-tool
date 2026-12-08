@@ -1,9 +1,9 @@
 {
  "format": "rcc-view-1",
- "structure": "bto.vasp",
+ "structure": "abo3.vasp",
  "written": "2026-10-17T21:07:54",
  "density": {
-  "file": "bto.density.bin",
+  "file": "abo3.density.bin",
   "channels": [
    "total",
    "spin",
@@ -16,7 +16,7 @@
   ]
  },
  "moments": {
-  "file": "bto.moments.json",
+  "file": "abo3.moments.json",
   "atoms": 2,
   "kind": "noncollinear"
  }

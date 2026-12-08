@@ -36,13 +36,13 @@ class UnsentTest(unittest.TestCase):
             os.utime(path, (t0 + dt, t0 + dt))
 
     @staticmethod
-    def state(*tasks, cluster="bouchet"):
+    def state(*tasks, cluster="alpha"):
         return {"floors": {cluster: {"tasks": [dict({"needs_review": True, "report_file": "REPORT-analysis.md",
                                                      "report_text": REPORT}, **t) for t in tasks]}}}
 
     def test_finished_review_not_uploaded(self):
-        self.task("PRD004-x", review=60, card=61)
-        self.assertEqual(reviewsend.unsent(self.state({"id": "PRD004-x"})), [("bouchet", "PRD004-x")])
+        self.task("PRQ004-x", review=60, card=61)
+        self.assertEqual(reviewsend.unsent(self.state({"id": "PRQ004-x"})), [("alpha", "PRQ004-x")])
 
     def test_not_finished_or_not_waiting(self):
         self.task("LAB023-old-review", review=-3000, card=-3000)       # the setup review, before this report
@@ -54,8 +54,8 @@ class UnsentTest(unittest.TestCase):
         self.assertEqual(todo, [])
 
     def test_newer_report_on_the_cluster(self):
-        self.task("PRD003-x", review=60, card=61)                      # reviewed, then a new report arrived there
-        st = self.state({"id": "PRD003-x", "report_text": REPORT + "\n## Housekeeping\nnew pass\n"})
+        self.task("PRQ003-x", review=60, card=61)                      # reviewed, then a new report arrived there
+        st = self.state({"id": "PRQ003-x", "report_text": REPORT + "\n## Housekeeping\nnew pass\n"})
         self.assertEqual(reviewsend.unsent(st), [])
 
     def test_send(self):
@@ -67,9 +67,11 @@ class UnsentTest(unittest.TestCase):
 
         def run(args, **kw):
             calls.append(args)
-            return R(0 if args[3] == "A" else 1)
-        self.assertEqual(reviewsend.send([("bouchet", "A"), ("expanse", "B")], run=run), (["A"], ["B"]))
-        self.assertEqual(calls[0], ["hub/rcc", "bouchet", "put-review", "A"])
+            return R(1 if args[3] == "B" else 0)
+        todo = [("alpha", "A"), ("beta", "B"), ("beta", "C")]
+        self.assertEqual(reviewsend.send(todo, run=run, is_held=lambda t: t == "C"),   # C's researcher is running
+                         (["A"], ["B"], ["C"]))
+        self.assertEqual(calls[0], ["hub/rcc", "alpha", "put-review", "A"])
 
     def test_run_end(self):
         t0 = time.time()
@@ -87,8 +89,8 @@ class RetryTest(unittest.TestCase):
     def test_one_retry_for_what_still_waits(self):
         a, t = {}, 1000.0
         reviewsend.start(a)
-        self.assertIn("once more", reviewsend.plan_retry(a, ["LAB023", "PRD004"], t))
-        waiting = {"LAB023": "s1"}                                      # PRD004's review went up
+        self.assertIn("once more", reviewsend.plan_retry(a, ["LAB023", "PRQ004"], t))
+        waiting = {"LAB023": "s1"}                                      # PRQ004's review went up
         self.assertIsNone(reviewsend.retry_due(a, waiting, t + 10))    # not yet: the refreshes catch up first
         self.assertEqual(reviewsend.retry_due(a, waiting, t + reviewsend.RETRY_DELAY), ["LAB023"])
         reviewsend.start(a)                                             # the retry starts
@@ -100,7 +102,7 @@ class RetryTest(unittest.TestCase):
 
     def test_nothing_left(self):
         a = {}
-        reviewsend.plan_retry(a, ["PRD004"], 0)
+        reviewsend.plan_retry(a, ["PRQ004"], 0)
         self.assertIsNone(reviewsend.retry_due(a, {}, 10_000))
         self.assertNotIn("retry", a)
 

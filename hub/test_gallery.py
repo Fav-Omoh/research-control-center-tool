@@ -28,7 +28,7 @@ class GalleryTest(unittest.TestCase):
         msg = "this one [image: {}]".format(self.waiting)
         self.write("hub/literature/L002-some-list/thread.json", {"status": "queued", "messages": [{"who": site_config.OWNER, "text": msg}],
                    "pending": [{"kind": "message", "text": msg}]})
-        self.write("hub/literature/L002-some-list/list.json", {"title": "BaTiO3 phases"})
+        self.write("hub/literature/L002-some-list/list.json", {"title": "ZnO phases"})
 
     def tearDown(self):
         gallery.HERE, gallery.LAB, gallery.LIT, gallery.UPLOADS = self.saved
@@ -79,9 +79,9 @@ class GalleryTest(unittest.TestCase):
         pdf = os.path.join(gallery.UPLOADS, "hartree", "L002", "20261204-130000-eeeeee.pdf")
         with open(pdf, "wb") as f:
             f.write(b"%PDF-1.7 test")
-        self.write("hub/lab/discuss/PRD001-x.json", {"messages": [{"who": site_config.OWNER, "text": "[pdf: hub/lab/uploads/hartree/L002/20261204-130000-eeeeee.pdf]"}]})
+        self.write("hub/lab/discuss/PRQ001-x.json", {"messages": [{"who": site_config.OWNER, "text": "[pdf: hub/lab/uploads/hartree/L002/20261204-130000-eeeeee.pdf]"}]})
         top = gallery.images()[0]
-        self.assertEqual((top["kind"], top["uses"][0]["where"]), ("pdf", "Lab master · PRD001"))
+        self.assertEqual((top["kind"], top["uses"][0]["where"]), ("pdf", "Lab master · PRQ001"))
         self.assertEqual(gallery.delete([top["path"]]), "Deleted 1 file.")
 
     def test_refuses_other_files(self):

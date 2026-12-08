@@ -2,7 +2,7 @@
 """The user's board (to-dos and milestones) and the lab master's open items, both kept in hub/lab/.
 
 The lab master files corrections, follow-ups and checks it can't finish in one step:
-    hub/rcc lab item add [--task BTO011] [--kind correction] [--role analysis] "text"
+    hub/rcc lab item add [--task SIL011] [--kind correction] [--role analysis] "text"
     hub/rcc lab item done <id> ["note"]
     hub/rcc lab item list [--all]
 Kinds: correction, suggestion, check (researcher work on a task), decision (for the user),
@@ -29,7 +29,7 @@ DECISIONS = os.path.join(LAB, "decisions.jsonl")   # The user's one-click choice
 KINDS = ("correction", "suggestion", "check", "decision", "hub")
 ROLES = ("analysis", "setup", "triage")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-TASK = taskid.TASK_ID                                  # BTO001, LAB003 (and older T041)
+TASK = taskid.TASK_ID                                  # SIL001, LAB003 (and older T041)
 
 
 def stamp():
@@ -59,10 +59,10 @@ def editing(path, default):
 
 
 def resolve_task(text):
-    """'BTO011' (or an older 'T011') or a full id -> (full id, cluster) from the lab-wide ledger hub/lab/task-ids.txt."""
+    """'SIL011' (or an older 'T011') or a full id -> (full id, cluster) from the lab-wide ledger hub/lab/task-ids.txt."""
     m = TASK.search(text or "")
     if not m:
-        raise ValueError("no task id like BTO011 or LAB003 in {!r}".format(text))
+        raise ValueError("no task id like SIL011 or LAB003 in {!r}".format(text))
     ledger = os.path.join(HERE, "hub", "lab", "task-ids.txt")
     for line in open(ledger) if os.path.isfile(ledger) else []:
         parts = line.rstrip("\n").split("\t")
@@ -359,7 +359,7 @@ def main():
     sub = parser.add_subparsers(dest="cmd", required=True)
     add = sub.add_parser("add", help="file a new open item")
     add.add_argument("text")
-    add.add_argument("--task", default="", help="task id such as BTO011 or LAB003 (needed for researcher work)")
+    add.add_argument("--task", default="", help="task id such as SIL011 or LAB003 (needed for researcher work)")
     add.add_argument("--kind", default="correction", choices=KINDS)
     add.add_argument("--role", default="analysis", choices=ROLES,
                      help="researcher that would do it (setup only for input changes)")

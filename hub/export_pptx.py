@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """A slide deck (hub/lab/decks/<id>.json) as an editable PowerPoint file, in the Editorial look.
 
-    ~/anaconda3/bin/python hub/export_pptx.py <deck-id> <out.pptx>
+    python3 hub/export_pptx.py <deck-id> <out.pptx>
 
-Runs with Anaconda's Python (python-pptx, matplotlib, ase); hub/export.py calls it. Text stays editable;
+Runs with a Python that has python-pptx, matplotlib and ase (a conda install's, or RCC_PPTX_PYTHON); hub/export.py
+calls it. Text stays editable;
 figures are the researchers' PNGs; structures are drawn with ASE. Long slides (results, references,
 decisions, glossary) continue on extra slides, and each slide's speaker notes hold its full text.
 """

@@ -4,6 +4,8 @@ copy of the code (a git worktree on its own branch, hub/builds/<item>/). The hub
 branch, runs the test suite there, and the item shows the change for the user to review: Merge applies the commit to
 main and marks the item done; Discard throws it away. Nothing reaches the running hub, the clusters or GitHub before
 Merge. One build at a time. Role and permissions: hub/lab/builder/.
+Retired 2026-12-07: Send to builder starts a builder chat (hub/builder.py). Merge and Discard stay for a change
+this builder left ready.
 
   python3 hub/build.py run <item>        the hub starts this (in the background)
   python3 hub/build.py diff <item>       the change, as a unified diff
@@ -114,7 +116,8 @@ def tests(root):
 def run_settings(wt, path):
     """The builder's settings for this run: hub/lab/builder/settings.json, plus an exact allow rule for each test
     script in the worktree (python3 <script>, from the worktree's top). Written to path."""
-    s = json.loads(memory.read_text(os.path.join(ROLE_DIR, "settings.json")) or "{}")
+    role = os.path.join(ROLE_DIR, "settings.json")
+    s = site_config.settings(role) if os.path.isfile(role) else {}            # {{PRIVATE_DIR}} rules: site.env
     allow = s.setdefault("permissions", {}).setdefault("allow", [])
     for sub, script in tests(wt):
         rule = "Bash(python3 {})".format(os.path.join(sub, script))

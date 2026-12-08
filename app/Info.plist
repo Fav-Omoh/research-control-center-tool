@@ -8,7 +8,7 @@
 	<string>Research Command Center</string>
 	<key>CFBundleIdentifier</key>
 	<!-- app/build.sh sets this from site.env (RCC_BUNDLE_ID). -->
-	<string>edu.yale.rcc</string>
+	<string>local.research-control-center</string>
 	<key>CFBundleName</key>
 	<string>Research Command Center</string>
 	<key>CFBundleDisplayName</key>

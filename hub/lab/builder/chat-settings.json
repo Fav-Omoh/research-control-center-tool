@@ -1,0 +1,35 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git add:*)",
+      "Bash(git commit:*)"
+    ],
+    "ask": [
+      "Bash(git stash:*)",
+      "Bash(git reset:*)",
+      "Bash(git checkout:*)",
+      "Bash(git restore:*)",
+      "Bash(git clean:*)",
+      "Bash(git rebase:*)",
+      "Bash(git switch:*)",
+      "Bash(git cherry-pick:*)",
+      "Bash(git revert:*)",
+      "Bash(git add -A:*)",
+      "Bash(git add --all:*)",
+      "Bash(git add .:*)",
+      "Bash(git add -u:*)",
+      "Bash(git commit -a:*)",
+      "Bash(git commit -am:*)",
+      "Bash(git commit --all:*)",
+      "Bash(git commit --amend:*)"
+    ],
+    "deny": [
+      "Bash(git push:*)",
+      "Read(**/hub/lab/board.json)",
+      "Read(**/POTCAR*)",
+      "Read({{PRIVATE_DIR}}/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.claude/.credentials.json)"
+    ]
+  }
+}

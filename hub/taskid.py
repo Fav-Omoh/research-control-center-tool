@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Task names (2026-12-03): <CODE><NNN>-<slug>. CODE is the project's code (2 to 5 capital letters, suggested by
-the lab master, editable by the user, e.g. BTO001-dopant-site-energies), or LAB for work that belongs to no project
+the lab master, editable by the user, e.g. SIL001-vacancy-formation), or LAB for work that belongs to no project
 (convergence, validation, scaling). Numbers count per code. Older names (T012-...) are still understood.
 
-  python3 hub/taskid.py next <CODE> [<known names> ...]   the next id for a code, e.g. BTO003
+  python3 hub/taskid.py next <CODE> [<known names> ...]   the next id for a code, e.g. SIL003
 """
 import re
 import sys
 
-ID = r"(?:[A-Z]{2,5}\d{3}|T\d{3}[a-z]?)"           # BTO001, LAB012; T041 / T000b from before 2026-12-03
+ID = r"(?:[A-Z]{2,5}\d{3}|T\d{3}[a-z]?)"           # SIL001, LAB012; T041 / T000b from before 2026-12-03
 TASK_ID = re.compile(r"\b" + ID + r"\b")
 FULL = re.compile(r"^" + ID + r"-[a-z0-9][a-z0-9-]*$")
 CODE = re.compile(r"^[A-Z]{2,5}$")
@@ -16,7 +16,7 @@ LAB = "LAB"                                         # work with no project
 
 
 def short(name):
-    """'BTO001-dopant-site-energies' -> 'BTO001' (what the office and the notebooks show)."""
+    """'SIL001-vacancy-formation' -> 'SIL001' (what the office and the notebooks show)."""
     return str(name or "").split("-")[0]
 
 

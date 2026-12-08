@@ -452,23 +452,44 @@ expect("post-processing job with done: passes", not r["reasons"] and r["calc_typ
 r = vasp_check.check_dir(os.path.dirname(write("T901-test/novasp/done", "")))
 expect("a folder without job.sh still needs an OUTCAR", bool(r["reasons"]), r)
 
-# I145: VASP folders kept two levels down (<run>/<cell>/) are found; a job.sh that runs VASP with no
+# A Python post-processing job that failed (fig4d/job.sh, no done) is read as post-processing, with the Slurm
+# exit code and its newest log's tail, never as VASP ("No OUTCAR").
+fig = os.path.dirname(write("pp-task/fig4d/job.sh", "#!/bin/bash\nT=4800\ntimeout $((T - SECONDS)) python fig4d.py 12 > fig4d.log\n"))
+write("pp-task/fig4d/fig4d.log", "")
+os.utime(os.path.join(fig, "fig4d.log"), (1, 1))
+write("pp-task/fig4d/dos_60_0.005.log", "k 1 of 37\nstarting\n\ntimeout: invalid option -- '4'\nTry 'timeout --help' for more information.\n")
+r = vasp_check.check(os.path.dirname(fig), "1234568", "FAILED", "1:0", sub="fig4d")
+pp_reason = next((x for x in r["reasons"] if x.startswith("fig4d: ")), "")
+expect("post-processing: failed Python job reads as post-processing, not VASP", r["calcs"][0]["calc_type"] == "post-processing"
+       and not any("OUTCAR" in x for x in r["reasons"]) and not r["converged"], r["reasons"])
+expect("post-processing: names the Slurm exit code and the newest log's tail", "Slurm exit 1:0" in pp_reason
+       and "dos_60_0.005.log ends: starting | timeout: invalid option -- '4' | Try 'timeout --help'" in pp_reason
+       and "k 1 of 37" not in pp_reason, pp_reason)
+os.utime(os.path.join(fig, "fig4d.log"), None)
+r = vasp_check.check_dir(fig, exit_code="1:0")
+expect("post-processing: an empty newest log is named as empty", "fig4d.log is empty" in r["reasons"][0], r["reasons"])
+r = vasp_check.check_dir(os.path.dirname(write("pp-task/nolog/job.sh", "#!/bin/bash\npython x.py\n")))
+expect("post-processing: no log, no exit code given: says so", r["reasons"][0].endswith("done marker; no *.log in the folder"), r["reasons"])
+r = vasp_check.check_dir(os.path.dirname(write("pp-task/vasp/job.sh", "#!/bin/bash\nsrun vasp_std\n")))
+expect("post-processing: a job.sh running VASP with no inputs is flagged as missing, done or not", r["calc_type"] == "missing", r)
+
+# VASP folders kept two levels down (<run>/<cell>/) are found; a job.sh that runs VASP with no
 # calculation folder found is flagged, not passed as post-processing.
-nest = os.path.join(ROOT, "I145-nest")
+nest = os.path.join(ROOT, "deep-nest")
 for rel in ("r1/c16/INCAR", "r1/c24/INCAR", "r2/c16/INCAR", "flat/INCAR", "flat/old/INCAR", "analysis/x/INCAR"):
-    write("I145-nest/" + rel, "ENCUT = 520\n")
-write("I145-nest/job.sh", "#!/bin/bash\nsrun vasp_std\n")
-write("I145-nest/done", "")
+    write("deep-nest/" + rel, "ENCUT = 520\n")
+write("deep-nest/job.sh", "#!/bin/bash\nsrun vasp_std\n")
+write("deep-nest/done", "")
 got = [os.path.relpath(d, nest) for d in vasp_check.calc_dirs(nest)]
 expect("nested calculation folders found, not inside one, not in analysis/",
        got == ["flat", "r1/c16", "r1/c24", "r2/c16"], got)
 r = vasp_check.check(nest, "1", "COMPLETED", "0:0")
 expect("nested folders are checked (no OUTCAR: not converged)", not r["converged"] and len(r["calcs"]) == 4, r["reasons"])
-lost = os.path.dirname(write("I145-lost/job.sh", "#!/bin/bash\n# no pw.x here\ncd a/b/c/d && srun vasp_std\n"))
-write("I145-lost/done", "")
+lost = os.path.dirname(write("deep-lost/job.sh", "#!/bin/bash\n# no pw.x here\ncd a/b/c/d && srun vasp_std\n"))
+write("deep-lost/done", "")
 r = vasp_check.check(lost, "1", "COMPLETED", "0:0")
 expect("job.sh runs VASP, no calculation folder: flagged", not r["converged"] and "runs VASP" in r["reasons"][0], r["reasons"])
-write("I145-lost/job.sh", "#!/bin/bash\nmpirun /opt/qe/bin/pw.x -in scf.in > scf.out\n")
+write("deep-lost/job.sh", "#!/bin/bash\nmpirun /opt/qe/bin/pw.x -in scf.in > scf.out\n")
 expect("QE executable detected", vasp_check.runs_dft(os.path.join(lost, "job.sh")) == "QE")
 r = vasp_check.check(pp, "1", "COMPLETED", "0:0")
 expect("rcc-structure job.sh still passes as post-processing", r["converged"], r["reasons"])

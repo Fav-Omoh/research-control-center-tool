@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 os.environ["RCC_SITE_ENV"] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                         "site.example.env")   # the example lab (bouchet, expanse), not this one
+                                         "site.example.env")   # the example lab (alpha, beta), not this one
 import site_config  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -26,8 +26,8 @@ class MemoryTest(unittest.TestCase):
         os.makedirs(os.path.join(self.lab, "systems"))
         with open(os.path.join(self.lab, "STANDARDS.md"), "w") as f:
             f.write("# Standards\n\n## Cutoffs\n\nENCUT 520 eV.\n")
-        with open(os.path.join(self.lab, "systems", "srtio3.md"), "w") as f:
-            f.write("# srtio3\n\nk-mesh 8x8x8.\n")
+        with open(os.path.join(self.lab, "systems", "zno.md"), "w") as f:
+            f.write("# zno\n\nk-mesh 8x8x8.\n")
         self.saved = {k: os.environ.pop(k) for k in AGENT_MARKS if k in os.environ}   # decisions run as the user here
         os.environ["RCC_LAB_DIR"] = self.lab
         os.environ["RCC_DRAFTS_DIR"] = os.path.join(self.lab, "drafts-pages")
@@ -61,7 +61,7 @@ class MemoryTest(unittest.TestCase):
     # suggestions and filing
 
     def test_suggest_changes_nothing_but_the_inbox(self):
-        sid = self.m.suggest("triage", "QE 7.5 on Expanse needs mpirun, not srun", "T032 died in MPI_Init", task="T032")
+        sid = self.m.suggest("triage", "QE 7.5 on Beta needs mpirun, not srun", "T032 died in MPI_Init", task="T032")
         self.assertEqual(sid, "S0001")
         self.assertEqual(self.m.all_facts(), [])
         item = self.m.load(self.m.SUGGESTIONS, {})["items"][0]
@@ -178,35 +178,35 @@ class MemoryTest(unittest.TestCase):
         self.assertEqual(self.m.read_log()[-1]["files"][0]["path"], "STANDARDS.md")
 
     def test_page_stale_and_new(self):
-        draft, _ = self.m.draft_page("systems/srtio3.md")
+        draft, _ = self.m.draft_page("systems/zno.md")
         with open(draft, "w") as f:
-            f.write("# srtio3\n\nk-mesh 10x10x10.\n")
-        cid = self.m.propose_page("systems/srtio3.md", "k-mesh from T025", "converged", "labmaster")
-        with open(os.path.join(self.lab, "systems", "srtio3.md"), "a") as f:   # the page changes before approval
+            f.write("# zno\n\nk-mesh 10x10x10.\n")
+        cid = self.m.propose_page("systems/zno.md", "k-mesh from T025", "converged", "labmaster")
+        with open(os.path.join(self.lab, "systems", "zno.md"), "a") as f:   # the page changes before approval
             f.write("edited\n")
         with self.assertRaises(self.m.MemoryError_):
             self.m.approve(cid)
         self.assertEqual([c["id"] for c in self.m.waiting()], [cid])   # stays waiting, marked by the error
-        new = os.path.join(self.m.DRAFTS, "systems", "zro2-si.md")
-        self.m.write_text(new, "# zro2-si\n\nStatus: untested\n")
-        cid = self.m.propose_page("systems/zro2-si.md", "new system", "first task on it", "labmaster")
+        new = os.path.join(self.m.DRAFTS, "systems", "si-bulk.md")
+        self.m.write_text(new, "# si-bulk\n\nStatus: untested\n")
+        cid = self.m.propose_page("systems/si-bulk.md", "new system", "first task on it", "labmaster")
         self.m.approve(cid)
-        self.assertIn("untested", self.m.read_text(os.path.join(self.lab, "systems", "zro2-si.md")))
+        self.assertIn("untested", self.m.read_text(os.path.join(self.lab, "systems", "si-bulk.md")))
         with self.assertRaises(self.m.MemoryError_):
             self.m.draft_page("../site.env")
 
     def test_ingest_researchers_lessons_once(self):
-        d = os.path.join(self.lab, "results", "T032-srtio3-qe-cross-cluster-expanse")
+        d = os.path.join(self.lab, "results", "T032-zno-qe-cross-cluster-beta")
         os.makedirs(d)
         with open(os.path.join(d, "SUMMARY-triage.json"), "w") as f:
-            json.dump({"title": "x", "lessons": ["QE 7.5 on Expanse needs mpirun, not srun",
-                                                 {"lesson": "srun aborts in MPI_Init", "why": "job 55089548"}, 7]}, f)
+            json.dump({"title": "x", "lessons": ["QE 7.5 on Beta needs mpirun, not srun",
+                                                 {"lesson": "srun aborts in MPI_Init", "why": "job 1234567"}, 7]}, f)
         self.assertEqual(len(self.m.ingest()), 2)
         self.assertEqual(self.m.ingest(), [])                     # each lesson once
         items = self.m.load(self.m.SUGGESTIONS, {})["items"]
         self.assertEqual([(i["by"], i["task"]) for i in items], [("triage", "T032")] * 2)
-        self.assertEqual(items[1]["why"], "job 55089548")
-        d2 = os.path.join(self.lab, "results", "PRD001-batio3-qe-pbe-convergence")   # project-coded names too
+        self.assertEqual(items[1]["why"], "job 1234567")
+        d2 = os.path.join(self.lab, "results", "PRQ001-zno-qe-pbe-convergence")   # project-coded names too
         os.makedirs(d2)
         with open(os.path.join(d2, "SUMMARY-setup.json"), "w") as f:
             json.dump({"lessons": ["Ba in SSSP 1.3.0 is a Dojo NC file in both sets"]}, f)
@@ -214,7 +214,7 @@ class MemoryTest(unittest.TestCase):
         with open(os.path.join(self.lab, "results", "notes", "SUMMARY-setup.json"), "w") as f:
             json.dump({"lessons": ["not a task folder"]}, f)
         self.assertEqual(len(self.m.ingest()), 1)
-        self.assertEqual(self.m.load(self.m.SUGGESTIONS, {})["items"][-1]["task"], "PRD001")
+        self.assertEqual(self.m.load(self.m.SUGGESTIONS, {})["items"][-1]["task"], "PRQ001")
 
     def test_daily_cap(self):
         for i in range(self.m.DAILY_SUGGESTIONS):
@@ -236,9 +236,9 @@ class MemoryTest(unittest.TestCase):
             self.m.undo(lid2)
 
     def test_remember_applies_at_once(self):
-        name, _ = self.m.remember("I prefer the cheaper rerun when results agree", f"{site_config.OWNER}, 2026-12-02", project="er-batio3")
+        name, _ = self.m.remember("I prefer the cheaper rerun when results agree", f"{site_config.OWNER}, 2026-12-02", project="dopants-zno")
         f = self.m.read_fact(name)
-        self.assertEqual((f["project"], f["source"]), ("er-batio3", f"{site_config.OWNER} (Remember this)"))
+        self.assertEqual((f["project"], f["source"]), ("dopants-zno", f"{site_config.OWNER} (Remember this)"))
 
     # who sees what
 
@@ -246,44 +246,44 @@ class MemoryTest(unittest.TestCase):
         self.add("Lab-wide for everyone")
         self.add("Only for Fock", **{"for": ["fock"]})
         self.add("Researchers on QE", code="qe", **{"for": ["researchers"]})
-        self.add("Triage on Expanse", cluster="expanse", **{"for": ["triage"]})
-        self.add("Project fact", project="er-batio3", **{"for": ["labmaster", "fock"]})
+        self.add("Triage on Beta", cluster="beta", **{"for": ["triage"]})
+        self.add("Project fact", project="dopants-zno", **{"for": ["labmaster", "fock"]})
         names = lambda **kw: [f["description"] for f in self.m.select(**kw)]
         self.assertEqual(names(agent="hartree"), [])                  # Hartree reads only facts that name him
         self.add("Prefer review articles first", **{"for": ["hartree"]})
         self.assertEqual(names(agent="hartree"), ["Prefer review articles first"])
         self.m.direct("archive", "prefer-review-articles-first")
-        self.assertEqual(sorted(names(agent="fock", project="er-batio3")), ["Lab-wide for everyone", "Only for Fock", "Project fact"])
+        self.assertEqual(sorted(names(agent="fock", project="dopants-zno")), ["Lab-wide for everyone", "Only for Fock", "Project fact"])
         self.assertNotIn("Project fact", names(agent="fock"))
         self.assertEqual(sorted(names(agent="setup", code="vasp")), ["Lab-wide for everyone"])
-        self.assertEqual(sorted(names(agent="triage", code="qe", cluster="expanse")),
-                         ["Lab-wide for everyone", "Researchers on QE", "Triage on Expanse"])
-        self.assertNotIn("Triage on Expanse", names(agent="triage", cluster="bouchet"))
+        self.assertEqual(sorted(names(agent="triage", code="qe", cluster="beta")),
+                         ["Lab-wide for everyone", "Researchers on QE", "Triage on Beta"])
+        self.assertNotIn("Triage on Beta", names(agent="triage", cluster="alpha"))
         self.assertEqual(len(names(agent="researchers")), 3)          # the cluster copy keeps every role's facts
         self.assertEqual(len(names(agent="all", project="all")), 5)
         text = self.m.index_lines(self.m.select("labmaster", project="all"), True)
-        self.assertIn("## Project er-batio3", text)
+        self.assertIn("## Project dopants-zno", text)
         self.assertNotIn("—", text)                               # no em dashes in what agents read
 
     def test_cluster_copy_and_station_filter(self):
         self.add("Lab-wide for everyone")
         fock = self.add("Only for Fock", **{"for": ["fock"]})
         self.add("Researchers on QE", code="qe", **{"for": ["researchers"]})
-        self.add("Triage on Expanse", cluster="expanse", **{"for": ["triage"]})
-        self.add("Er cells stay neutral", project="er-batio3", **{"for": ["researchers"]})
+        self.add("Triage on Beta", cluster="beta", **{"for": ["triage"]})
+        self.add("Er cells stay neutral", project="dopants-zno", **{"for": ["researchers"]})
         copy = self.m.CLUSTER_COPY
         self.assertEqual(sorted(os.listdir(copy)), sorted(
-            ["index.json", "lab-wide-for-everyone.md", "researchers-on-qe.md", "triage-on-expanse.md",
+            ["index.json", "lab-wide-for-everyone.md", "researchers-on-qe.md", "triage-on-beta.md",
              "er-cells-stay-neutral.md"]))                              # Fock's fact stays on the Mac
         sys.path.insert(0, os.path.join(os.path.dirname(HERE), "cluster", "station"))
         import lab_memory
         names = lambda *a: [f["name"] for f in lab_memory.facts_for(*a, mem=copy)]
-        self.assertEqual(names("triage", "qe", "expanse", ""), ["lab-wide-for-everyone", "researchers-on-qe", "triage-on-expanse"])
-        self.assertEqual(names("setup", "vasp", "bouchet", "er-batio3"), ["er-cells-stay-neutral", "lab-wide-for-everyone"])
-        text = lab_memory.section("analysis", "vasp", "bouchet", "", mem=copy)
+        self.assertEqual(names("triage", "qe", "beta", ""), ["lab-wide-for-everyone", "researchers-on-qe", "triage-on-beta"])
+        self.assertEqual(names("setup", "vasp", "alpha", "dopants-zno"), ["er-cells-stay-neutral", "lab-wide-for-everyone"])
+        text = lab_memory.section("analysis", "vasp", "alpha", "", mem=copy)
         self.assertIn("- lab-wide-for-everyone: Lab-wide for everyone", text)
         self.assertNotIn("Fock", text)
-        self.assertEqual(lab_memory.section("analysis", "vasp", "bouchet", "", mem=os.path.join(self.lab, "none")), "")
+        self.assertEqual(lab_memory.section("analysis", "vasp", "alpha", "", mem=os.path.join(self.lab, "none")), "")
         self.m.direct("archive", "researchers-on-qe")                  # an archived fact leaves the copy
         self.assertNotIn("researchers-on-qe.md", os.listdir(copy))
         self.assertNotIn(fock + ".md", os.listdir(copy))

@@ -33,8 +33,9 @@ unless a card says angstrom. Report eV and Å, converted in scripts.
 
 ## Programs and what "finished" means
 
-Every program reads `-in <name>.in` and runs under MPI as the cluster notes say (`mpirun` with a `bash -c`
-wrapper on Bouchet, `srun` on Expanse). The station's check after the job, per input:
+Every program reads `-in <name>.in` and runs under MPI as the cluster notes say (`mpirun -np $SLURM_NTASKS`, with a
+`bash -c` wrapper where a module's MPI needs one; some QE builds abort under `srun`). The station's check after the
+job, per input:
 
 | Program | For | The station needs |
 |---|---|---|
@@ -47,8 +48,8 @@ wrapper on Bouchet, `srun` on Expanse). The station's check after the job, per i
 | projwfc.x, dos.x, bands.x, pp.x, pw2wannier90.x, others | PDOS, DOS, band plots, densities, Wannier overlaps | JOB DONE |
 | epw.x | electron-phonon | its closing "Please consider citing" block |
 
-Both clusters have every program above (Bouchet also has gipaw.x). EPW and NEB haven't run in the lab
-yet: say so in the report, and expect the first run to be checked closely.
+The cluster notes say which of these each cluster has, and which the lab hasn't run yet: for those, say so in
+the report, and expect the first run to be checked closely.
 
 ## Settings that are QE-specific
 
@@ -82,8 +83,8 @@ yet: say so in the report, and expect the first run to be checked closely.
 ## Setup
 
 - job.sh: the cluster notes' staging pattern, then each step with its own check, `done` only at the
-  end. `$MPI <program and its flags>` below is shorthand for the cluster notes' launch line: on Expanse literally
-  `srun pw.x -nk 4 -in scf.in`; on Bouchet the program and its flags go inside the wrapper,
+  end. `$MPI <program and its flags>` below is shorthand for the cluster notes' launch line: without a wrapper,
+  literally `mpirun -np $SLURM_NTASKS pw.x -nk 4 -in scf.in`; with one, the program and its flags go inside it,
   `mpirun -np $SLURM_NTASKS bash -c 'exec pw.x -nk 4 -in scf.in'`:
   ```
   cd "$RUN/scf"

@@ -23,9 +23,13 @@ import sys
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIR = os.path.join(HERE, "hub", "lab", "systems")
 STATUSES = ("untested", "partial", "converged")
-# The codes the lab runs, and the programs a task.json may list under "programs" (the executables on both clusters).
-CODES = {"vasp": "VASP", "qe": "Quantum ESPRESSO"}
+# The codes the lab runs, and the programs a task.json may list under "programs". "script" is any program: the station
+# counts its job finished when job.sh writes its done marker. VASP and Quantum ESPRESSO are the DFT pack, checked by
+# their outputs (cluster/station/vasp_check.py).
+CODES = {"script": "Script (any program)", "vasp": "VASP", "qe": "Quantum ESPRESSO"}
 PROGRAMS = {
+    "script": None,                                   # any executable
+
     "vasp": ("vasp_std", "vasp_gam", "vasp_ncl"),
     "qe": ("pw.x", "ph.x", "q2r.x", "matdyn.x", "dynmat.x", "hp.x", "neb.x", "projwfc.x", "dos.x", "bands.x", "pp.x",
            "pw2wannier90.x", "wannier90.x", "postw90.x", "epw.x", "turbo_lanczos.x", "turbo_davidson.x", "turbo_eels.x",
@@ -37,7 +41,7 @@ PROGRAMS = {
 
 
 def code_of(text):
-    """vasp or qe from a system page's "- Code:" line, else from the first word of its "- Method:" line."""
+    """script, vasp or qe from a system page's "- Code:" line, else from the first word of its "- Method:" line."""
     m = re.search(r"^- Code:\s*(\S+)", text, re.M)
     if m:
         return m.group(1).strip(".,;").lower()
@@ -62,7 +66,7 @@ def code_problem(meta, system=None):
     progs = meta.get("programs") or []
     if not isinstance(progs, list):
         return '"programs" must be a list of executables, e.g. ["pw.x", "ph.x"]'
-    bad = [p for p in progs if p not in PROGRAMS[code]]
+    bad = [p for p in progs if PROGRAMS[code] is not None and p not in PROGRAMS[code]]
     if bad:
         return "{} isn't a {} program here (known: {})".format(", ".join(map(str, bad)), CODES[code], ", ".join(PROGRAMS[code][:12]) + ", ...")
     return None

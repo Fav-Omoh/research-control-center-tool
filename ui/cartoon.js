@@ -1,12 +1,15 @@
-// Cartoon moments in the office. Handsome Dan, the lab mascot, brings each status line (green for done, red for
-// trouble; at the top of the side panel only while he's off) into the scene: Kenney's Cube Pets dog in Yale colours (yaleDan() in ui/yale.js), on the
+// Cartoon moments in the office. The office dog (Handsome Dan in the Yale theme) brings each status line (green for done, red for
+// trouble; at the top of the side panel only while he's off) into the scene: Kenney's Cube Pets dog (officeDog() in ui/yale.js), on the
 // floor in view at the researchers' scale, under the office's camera and lights. He trots in (out of the lift to the
-// floor's front corner; out of the front door to his statue in the whole-building view), sits and reacts: a hop, nods
+// floor's front corner; out of the front door to the plaza in the whole-building view), sits and reacts: a hop, nods
 // and a wag for green, a shake, a head tilt and a droop for red. The line shows over him at once as an office tag, even
 // while he's on his way. New notifications get scenes (notices, below).
 import * as THREE from "three";
 import { CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
-import { yaleDan } from "./yale.js?v=20261019a";
+import { officeDog } from "./yale.js?v=20261208a";
+import { SITE } from "./site.js?v=20261207a";
+
+const YALE = SITE.theme === "yale", DOG_NAME = YALE ? "Handsome Dan" : "The office dog";
 
 const STAY = 6;                                  // seconds; a long line stays longer, up to 15
 const HIGH = 0.5;                                // his height to the ears; a researcher is about 1
@@ -32,14 +35,14 @@ export function handsomeDan({ scene, camera, renderer, model, route, view, sound
   const g = new THREE.Group();                   // on the floor; the tag rides with him, steady over hops and nods
   g.visible = false;
   scene.add(g);
-  const el = Object.assign(document.createElement("div"), { title: "Handsome Dan · click to send him off" });
+  const el = Object.assign(document.createElement("div"), { title: `${DOG_NAME} · click to send him off` });
   el.onclick = (e) => { e.stopPropagation(); dismiss(); };
   const tag = new CSS2DObject(el);
   tag.center.set(0.5, 1);
   tag.position.y = HIGH + 0.1;
   g.add(tag);
   model.then((gltf) => {                          // built once, in the background, shaders and all
-    d.dog = yaleDan(gltf);
+    d.dog = officeDog(gltf, YALE);
     g.add(d.dog.root);
     const was = g.visible;
     g.visible = true;
@@ -174,7 +177,7 @@ export function handsomeDan({ scene, camera, renderer, model, route, view, sound
   }
 
   return {
-    show, hide, step,
+    show, hide, step, name: DOG_NAME,
     get on() { return d.on; },
     set on(v) { d.on = !!v; localStorage.setItem("rcc-dan", d.on ? "on" : "off"); if (!d.on) hide(); },
     get up() { return up(); },

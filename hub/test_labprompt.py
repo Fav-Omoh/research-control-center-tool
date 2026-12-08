@@ -46,20 +46,20 @@ class LabPromptTest(unittest.TestCase):
         self.lab = tempfile.mkdtemp(prefix="rcc-labprompt-test-")
         self.results = os.path.join(self.lab, "results")
         os.makedirs(os.path.join(self.lab, "projects"))
-        os.makedirs(os.path.join(self.results, "T041-er-444", ".rcc"))
+        os.makedirs(os.path.join(self.results, "T041-dopant-444", ".rcc"))
         os.makedirs(os.path.join(self.lab, "memory", "facts"))
         files = {
             "ROLE.md": ROLE, "NOTEBOOK.md": "Notebook text.\n", "STANDARDS.md": "Standards text.\n",
-            "projects/er-batio3.md": "# Er in BaTiO3\nPage text.\n", "projects/zro2-on-si.md": "# ZrO2\nOther page.\n",
+            "projects/dopants-zno.md": "# Dopants in ZnO\nPage text.\n", "projects/si-surfaces.md": "# Si surfaces\nOther page.\n",
             "memory/facts/lab-wide-rule.md": "---\nname: lab-wide-rule\ndescription: A lab-wide rule\n---\n\nText.\n",
-            "memory/facts/er-cell-rule.md": "---\nname: er-cell-rule\ndescription: An Er rule\nproject: er-batio3\n---\n\nText.\n",
-            "memory/facts/zro2-rule.md": "---\nname: zro2-rule\ndescription: A ZrO2 rule\nproject: zro2-on-si\n---\n\nText.\n",
+            "memory/facts/dopant-cell-rule.md": "---\nname: dopant-cell-rule\ndescription: A dopant rule\nproject: dopants-zno\n---\n\nText.\n",
+            "memory/facts/si-rule.md": "---\nname: si-rule\ndescription: A Si rule\nproject: si-surfaces\n---\n\nText.\n",
         }
         for rel, text in files.items():
             with open(os.path.join(self.lab, rel), "w") as f:
                 f.write(text)
-        with open(os.path.join(self.results, "T041-er-444", ".rcc", "task.json"), "w") as f:
-            json.dump({"project": "er-batio3"}, f)
+        with open(os.path.join(self.results, "T041-dopant-444", ".rcc", "task.json"), "w") as f:
+            json.dump({"project": "dopants-zno"}, f)
         self.saved = {k: os.environ.get(k) for k in ("RCC_LAB_DIR", "RCC_RESULTS_DIR")}
         os.environ.update(RCC_LAB_DIR=self.lab, RCC_RESULTS_DIR=self.results)
         sys.path.insert(0, HERE)
@@ -93,19 +93,19 @@ class LabPromptTest(unittest.TestCase):
 
     def test_projects_and_memory_by_run(self):
         card = self.p.build("card", args(task="T041"))
-        self.assertIn("# Project er-batio3", card)
-        self.assertIn("er-cell-rule: An Er rule", card)
+        self.assertIn("# Project dopants-zno", card)
+        self.assertIn("dopant-cell-rule: A dopant rule", card)
         self.assertIn("lab-wide-rule: A lab-wide rule", card)
-        self.assertNotIn("zro2-rule", card)
+        self.assertNotIn("si-rule", card)
         self.assertNotIn("Other page.", card)
-        talk = self.p.build("discuss-project", args(project="zro2-on-si"))
-        self.assertIn("zro2-rule", talk)
-        self.assertNotIn("er-cell-rule", talk)
+        talk = self.p.build("discuss-project", args(project="si-surfaces"))
+        self.assertIn("si-rule", talk)
+        self.assertNotIn("dopant-cell-rule", talk)
         plan = self.p.build("plan", args())
         self.assertNotIn("# Project ", plan)
-        self.assertNotIn("er-cell-rule", plan)
+        self.assertNotIn("dopant-cell-rule", plan)
         self.assertIn("lab-wide-rule", plan)
-        self.assertEqual(self.p.projects_for("review", args(tasks=["T041-er-444", "T999-gone"])), ["er-batio3"])
+        self.assertEqual(self.p.projects_for("review", args(tasks=["T041-dopant-444", "T999-gone"])), ["dopants-zno"])
         self.assertEqual(self.p.projects_for("discuss-project", args(project="../etc")), [])
 
     def test_notebook_until_the_seed_is_reviewed(self):
@@ -118,26 +118,26 @@ class LabPromptTest(unittest.TestCase):
         self.assertNotIn("Notebook text.", self.p.build("plan", args()))
 
     def test_approved_checks_reach_the_review(self):
-        # 2026-12-07: PRA004's held-out test was approved in the question note and no review caught it missing.
+        # 2026-12-07: MOF004's held-out test was approved in the question note and no review caught it missing.
         os.makedirs(os.path.join(self.lab, "questions"))
-        with open(os.path.join(self.lab, "questions", "twist.md"), "w") as f:
+        with open(os.path.join(self.lab, "questions", "dopant.md"), "w") as f:
             f.write("---\ntitle: Twist\n---\n## Question\nq\n## Approved checks\n"
                     f"- [T041] Held-out test: refit with cells left out ({site_config.OWNER}, 2026-12-05)\n"
                     f"- [open] Residuals by distance ({site_config.OWNER}, 2026-12-05)\n"
                     f"- [T041] Fig. 4(a) reproduced ({site_config.OWNER}, 2026-12-05) · done: T041 step 5\n"
                     f"- [T040] Another task's check ({site_config.OWNER}, 2026-12-05)\n## Tools\nqe\n")
-        with open(os.path.join(self.results, "T041-er-444", ".rcc", "task.json"), "w") as f:
-            json.dump({"project": "er-batio3", "question": "twist"}, f)
-        review = self.p.build("review", args(tasks=["T041-er-444"]))
-        self.assertIn("T041 (hub/lab/questions/twist.md):", review)
+        with open(os.path.join(self.results, "T041-dopant-444", ".rcc", "task.json"), "w") as f:
+            json.dump({"project": "dopants-zno", "question": "dopant"}, f)
+        review = self.p.build("review", args(tasks=["T041-dopant-444"]))
+        self.assertIn("T041 (hub/lab/questions/dopant.md):", review)
         self.assertIn("- [T041] Held-out test", review)
         self.assertIn("- [open] Residuals by distance", review)
         self.assertNotIn("Fig. 4(a) reproduced", review)               # done
         self.assertNotIn("Another task's check", review)               # T040's
         self.assertIn("Held-out test", self.p.build("card", args(task="T041")))
         self.assertNotIn("Approved checks", self.p.build("plan", args()))
-        os.remove(os.path.join(self.lab, "questions", "twist.md"))     # no note, or no section: nothing added
-        self.assertNotIn(f"Checks {site_config.OWNER} approved", self.p.build("review", args(tasks=["T041-er-444"])))
+        os.remove(os.path.join(self.lab, "questions", "dopant.md"))     # no note, or no section: nothing added
+        self.assertNotIn(f"Checks {site_config.OWNER} approved", self.p.build("review", args(tasks=["T041-dopant-444"])))
 
     def test_only_lines(self):
         text = "I1 open T041 (setup) fix\nI2 open T040 (analysis) other\n"
@@ -156,9 +156,9 @@ class LabPromptTest(unittest.TestCase):
             {"type": "assistant", "message": {"content": [
                 {"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": "hub/rcc lab item done I121 ok"}},
                 {"type": "tool_use", "id": "c", "name": "Bash",
-                 "input": {"command": 'hub/rcc lab memory propose-page systems/srtio3.md "k" "w" --by labmaster'}},
+                 "input": {"command": 'hub/rcc lab memory propose-page systems/zno.md "k" "w" --by labmaster'}},
                 {"type": "tool_use", "id": "d", "name": "Write",
-                 "input": {"file_path": os.path.join(self.p.HERE, "hub", "drafts", "er-555", "task.json")}},
+                 "input": {"file_path": os.path.join(self.p.HERE, "hub", "drafts", "dopant-555", "task.json")}},
                 {"type": "tool_use", "id": "e", "name": "Edit",
                  "input": {"file_path": os.path.join(self.p.HERE, "results", "T040-qe-hse", "CARD.json")}},
                 {"type": "tool_use", "id": "f", "name": "Write",
@@ -170,10 +170,10 @@ class LabPromptTest(unittest.TestCase):
         row = self.p.record(log, "review")
         self.assertEqual(row["tasks"], ["T040", "T041"])
         self.assertEqual((row["items_added"], row["items_closed"]), (["I130"], ["I121"]))
-        self.assertEqual((row["drafts"], row["pages"], row["wrote"]), (["er-555"], ["systems/srtio3.md"], ["T040/CARD.json"]))
+        self.assertEqual((row["drafts"], row["pages"], row["wrote"]), (["dopant-555"], ["systems/zno.md"], ["T040/CARD.json"]))
         note = self.p.runs_note()
         self.assertIn("review (40 turns, stopped: error_max_turns)", note)
-        self.assertIn("filed I130; closed I121; drafted er-555; proposed systems/srtio3.md", note)
+        self.assertIn("filed I130; closed I121; drafted dopant-555; proposed systems/zno.md", note)
         self.assertNotIn("—", note)
         self.assertIn("Your last few runs", self.p.build("plan", args()))
         self.assertNotIn("Your last few runs", self.p.build("discuss", args(task="T041")))

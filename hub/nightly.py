@@ -215,7 +215,8 @@ def ask_model(d, log):
             f.write("\n")
     env = dict(os.environ, CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", RCC_NIGHTLY="1")
     args = [CLAUDE, "-p", render(d), "--model", MODEL, "--effort", "high",
-            "--settings", os.path.join(ROLE_DIR, "settings.json"), "--system-prompt-file", prompt,
+            "--settings", site_config.settings_file(os.path.join(ROLE_DIR, "settings.json"), os.path.join(RUNS, ".settings.json")),
+            "--system-prompt-file", prompt,
             "--tools", "Read,Glob,Grep", "--strict-mcp-config", "--disable-slash-commands", "--max-turns", "30",
             "--output-format", "stream-json", "--verbose"]
     with open(log, "w") as out:

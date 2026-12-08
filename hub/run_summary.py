@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Summarize a researcher run from its stream-json event log.
 
-Usage: ssh bouchet cat <task>/.rcc/run.jsonl | python3 hub/run_summary.py
+Usage: ssh <cluster> cat <task>/.rcc/run.jsonl | python3 hub/run_summary.py
 """
 import json
 import sys

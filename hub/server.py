@@ -38,6 +38,9 @@ import ui_state  # noqa: E402
 PORT = int(os.environ.get("RCC_PORT", "8765"))   # another port for a test instance
 TOKEN = secrets.token_urlsafe(24)
 ORIGINS = {"http://127.0.0.1:%d" % PORT, "http://localhost:%d" % PORT}
+# The API answers only requests addressed to this Mac by name: a web page can't reach it through a domain that
+# points here (DNS rebinding). Since 2026-12-07 the hub drives the builder, a full Claude Code session.
+HOSTS = {"127.0.0.1:%d" % PORT, "localhost:%d" % PORT}
 DRY_RUN = os.environ.get("RCC_DRY_RUN") == "1"   # a test server: report hub/rcc commands instead of running them, no banners
 FOCK, HARTREE, LABMASTER = ["hub/fock"], ["hub/hartree"], ["hub/labmaster"]   # the agents' launchers (a test server swaps in stubs)
 
@@ -138,6 +141,10 @@ def loop(name, tick, every, wake=None):
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    # A report's LaTeX, data and scripts show as text in the app's viewer instead of downloading (2026-12-08).
+    extensions_map = dict(http.server.SimpleHTTPRequestHandler.extensions_map,
+                          **{e: "text/plain; charset=utf-8" for e in (".tex", ".bib", ".csv", ".dat", ".py", ".md", ".log", ".sh")})
+
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=HERE, **kw)
 
@@ -159,6 +166,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path.startswith("/api/") and self.headers.get("Host") not in HOSTS:
+            return self.send_json(403, {"ok": False, "message": "forbidden"})
         if self.path == "/api/session":
             return self.send_json(200, {"token": TOKEN})
         if self.path.startswith("/api/"):                          # e.g. the Fock window polling its thread
@@ -182,7 +191,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.split("?")[0] not in ("/api/action", "/api/upload"):
             return self.send_json(404, {"ok": False, "message": "not found"})
         origin = self.headers.get("Origin")
-        if (origin and origin not in ORIGINS) or self.headers.get("X-RCC-Token") != TOKEN:
+        if (origin and origin not in ORIGINS) or self.headers.get("X-RCC-Token") != TOKEN or self.headers.get("Host") not in HOSTS:
             return self.send_json(403, {"ok": False, "message": "forbidden"})
         module = actions()
         if not module:

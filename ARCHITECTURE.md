@@ -1,8 +1,8 @@
 # Architecture
 
 How the Research Control Center is put together: what runs where, how the pieces talk, where state
-lives, and what keeps agents inside their limits. The illustrated version, with screenshots, is
-`docs/guide/index.html` (PDF: `docs/guide/Research Control Center guide.pdf`).
+lives, and what keeps agents inside their limits. A lab can keep an illustrated guide beside it in `docs/guide/`
+(not part of the shared tool).
 
 ## In one paragraph
 
@@ -10,7 +10,7 @@ A Mac app shows the lab as a 3D office. Behind it, a small local web server (the
 lab's state every minute and runs the agents that live on the Mac: the **lab master** (Opus), who plans,
 reviews and writes, **Hartree** (Opus), who finds papers and refines each reading list with the user, and **Fock** (Opus), the user's thinking
 partner, who talks research questions through before they become work. On each cluster (listed in
-`site.env`; this lab's are Yale's Bouchet and SDSC's Expanse) a plain-Python **station** watches the control center's tasks and Slurm jobs, checks finished
+`site.env`) a plain-Python **station** watches the control center's tasks and Slurm jobs, checks finished
 jobs with code (no model), and starts **researchers** (Sonnet, headless Claude Code) for setup,
 triage and analysis. Nothing is submitted to Slurm until the user approves it on the desk. The Mac and the
 clusters talk only over one shared SSH connection per cluster.
@@ -33,7 +33,7 @@ clusters talk only over one shared SSH connection per cluster.
    ├─ library.py     (papers, PDFs, notes)                      │      small outputs back
    └─ hub/fock       (Opus: thinking partner, question notes)   ▼
                                    ssh master socket            tasks/<ID>/  (one folder per task)
- ~/.ssh/cm-*  ◀════════════════ (one Duo login, 8 h) ═════════▶
+ ~/.ssh/cm-*  ◀════════════════ (one 2FA login, 8 h) ═════════▶
 ```
 
 ### One lab's names, set in one place
@@ -47,6 +47,23 @@ it copies. `{{LAB_NOTE:<name>}}` brings in `hub/lab/notes/<name>.md`, the lab's 
 validation series), kept out of the shared tool. Messages in threads carry the owner's name as `who`; the office reads
 the name and the clusters from `GET /api/site` (`ui/site.js`) and draws one floor per cluster (style `brick` or
 `stucco`). The stations name the owner from `RCC_OWNER` in their `config/local.env`, which `hub/deploy.sh` adds.
+
+The office's look: `RCC_THEME="yale"` in site.env adds Yale touches (`ui/yale.js`: Harkness Tower, Handsome Dan, banners
+and pennants); without it the office is plain. A lab's own touches go in `ui/local.js` (an ES module whose
+`floor(g, f, { put })` dresses a cluster's floor), which the office loads when it exists and `hub/tool_backup.py` never
+publishes. The lab master's permission rules name clusters as `{{CLUSTER}}`, written out for each cluster when
+`hub/labmaster` starts (`hub/site_config.py settings`).
+
+### Codes: any program, and the DFT pack
+
+A task's `"code"` says how the station judges its job. `script` is any program (a simulation, a training run, a
+pipeline): the job finished when Slurm says COMPLETED and job.sh wrote its `done` marker as its last line; whether the
+result is right is the analysis's call (`vasp_check.check_script`; researchers' notes `cluster/config/roles/code-script.md`).
+The DFT pack is `vasp` and `qe`: the station reads their outputs to decide converged or not, stops them cleanly before
+the time limit (`rcc-stop-before`), sizes them from past runs (`plan.py`, `usage.py`), and the researchers get their code
+notes (`code-vasp.md`, `code-qe.md`), the pseudopotential tools (`rcc-potcar`, `rcc-upf`), the structure exports and 3D
+viewer (`rcc-structure`, `ui/structure.js`) and the HPC rules in `hpc-dft/CLAUDE.md`. A lab that doesn't run DFT never
+calls them. Codes are registered in `hub/systems.py` (`CODES`, `PROGRAMS`) and `hub/memory.py` (`CODES`).
 
 ## The pieces
 
@@ -152,6 +169,11 @@ the name and the clusters from `GET /api/site` (`ui/site.js`) and draws one floo
     fresh), and `REVIEW-labmaster.md` and `CARD.json` were both saved after it. A review that runs out of turns
     (or breaks off) is tried once more 2 min later for what still waits, whatever the switch and the cap say; a
     second cut-off stops there. The banner says what was sent and whether he tries again.
+  - A review waits while its task's researcher runs (`hub/reviewhold.py`): `put-review` asks the station
+    and, during a run, holds the upload in `hub/lab/review-hold.json`; each refresh sends the held ones whose run
+    ended (every 10 min at most per task if a try fails). Uploads keep the review's own time (`scp -p`), so a
+    review written during step 8 leaves step 8's report waiting for its own review. `fetch` keeps a local review
+    newer than the cluster's (`--update`) and says whether it is held or still to upload.
 - **Cluster checks:** it restarts a station that died (at most once per 15 min, never one stopped on
   purpose). When `STANDARDS.md`, a system page or the researchers' memory changes, it syncs them to both clusters.
 
@@ -241,7 +263,42 @@ the name and the clusters from `GET /api/site` (`ui/site.js`) and draws one floo
   once the user has stated the question, what each result would mean and the assumptions in their own words, and
   explained the plan back.
 
-### The builder (`hub/build.py`, role and settings `hub/lab/builder/`)
+### The builder chat (`hub/builder.py`, `ui/builder.js`, role and settings `hub/lab/builder/CHAT.md`, `chat-settings.json`)
+- **What:** Claude Code itself, in the office (2026-12-07), so the owner needn't open a terminal. The 🛠️ button in
+  the side panel opens the Builder window; **Send to builder** on any open item starts a chat whose first message is
+  the item. Each chat is one Claude Code session started in the project folder with the owner's own settings and
+  auto memory (no `RCC_*` agent markers), plus `CHAT.md` (appended to the system prompt) and `chat-settings.json`
+  (commits allowed without asking; push, the board, POTCARs and keys denied). It works on the live code and commits
+  its own changes; never pushes.
+- **The host:** `python3 hub/builder.py host <chat>`, started by the hub detached (`start_new_session`), so a hub
+  restart doesn't end a session. It runs `claude -p` with stream-json in and out and `--permission-prompt-tool
+  stdio`: the owner's messages go in (attached images as images), replies, tool calls, background tasks
+  (`background_tasks_changed`, `task_notification`) and the context used come out. A tool call that needs the
+  owner's OK arrives as a `can_use_tool` request and waits for **Approve**, **Approve for this chat** (the CLI's
+  suggested rules, kept to the session) or **Deny** (with an optional note it reads). Stop (or Esc) sends
+  `interrupt` and declines what waits; mode and model change live (`set_permission_mode`, `set_model`); the effort is
+  set at launch, so the session restarts with `--resume` once quiet. AskUserQuestion is off: it asks in plain text.
+  After 30 quiet minutes with nothing running the session sleeps; the next message resumes it (or starts a new one,
+  pointing it at the chat's log, if it can't be resumed). One host per chat, held by `host.lock`.
+- **Reports, plots and data** (2026-12-08): what it makes for the owner goes in `reports/<project>/` (not committed
+  unless asked). A file a reply names (a path from the top folder, or a full one inside it) is a link that opens in
+  the app's viewer; images show under the reply, documents get View, Open (the Mac's default app; never for a
+  script) and Finder (`bld-file`), and the Running panel's Files list holds every output the chat named, with its
+  current size and time (`builder.chat_files`, read incrementally from the log). The hub serves .tex, .csv, .py and
+  the like as plain text so the viewer shows them. `hub/labdata.py` finds tasks across projects by words or ids:
+  records here, figures with the scripts that drew them, plot data already captured, folders on the cluster.
+  From the cluster it takes plot-ready numbers only, into `reports/<project>/data/<task>/` with their sources
+  (CHAT.md: no raw outputs, no POTCARs, Python on cluster data as a Slurm job).
+- **Records** (gitignored), `hub/builds/chats/<chat>/`: `meta.json` (the hub), `state.json` and `log.jsonl` (the
+  host), `inbox/` (the hub's requests, one file each). The window polls `GET /api/builder?chat=&since=`; the hub's
+  10-second tick banners an approval waiting 15 s and a turn of a minute or more that ended.
+- **Safety:** the hub's API answers only requests addressed to `127.0.0.1:<port>` or `localhost:<port>` (no DNS
+  rebinding); actions still need the page's token.
+
+### The old one-shot builder (`hub/build.py`, role and settings `hub/lab/builder/ROLE.md`, `settings.json`)
+- **Retired 2026-12-07** for the builder chat. Its Merge, View changes and Discard stay for a change it left ready.
+
+#### How it worked
 - **What:** a hub-fix open item, sent with **Send to builder** in the office's open items, becomes one Claude Code
   run (Opus, effort high) on a separate copy of the code: a git worktree on its own branch in `hub/builds/<item>/`.
   Its settings allow reading, editing and the test commands only (no ssh, rsync, push, commit, deploy, rm or web).
@@ -267,7 +324,7 @@ the name and the clusters from `GET /api/site` (`ui/site.js`) and draws one floo
     (`hub/lab/card-history.jsonl`, logged by the hub from 2026-10-16);
   - The user: card choices (`decisions.jsonl`), replies, corrections and Review it again (`actions.log`; reply
     text from 2026-10-16), accept, cancel and allow-untested (`task.json`), and Discuss (`discuss/<task>.json`).
-  Station times are in each cluster's clock (Expanse is Pacific). Older review passes carry only a date; they
+  Station times are in each cluster's clock (`RCC_TZ_<ID>` in site.env). Older review passes carry only a date; they
   sit after the step they name.
 - **Out of date:** a lab master card is out of date when, after the card was saved, a job of the task was
   submitted or ended, a researcher step ran, a report or summary changed, a review pass was added (over 30
@@ -276,12 +333,12 @@ the name and the clusters from `GET /api/site` (`ui/site.js`) and draws one floo
   (`hub/lab/card-reviews.json`; the refresher starts it once he's free). He rewrites the card and touches
   the review only if his verdict changes. His answer lands as the latest review.
 
-### Cartoons in the office (`ui/cartoon.js`; the dog is `yaleDan()` in `ui/yale.js`)
-- **Handsome Dan** (2026-10-18; in the scene, option A): each status line (`toast()`, the green or red line at the
+### Cartoons in the office (`ui/cartoon.js`; the dog is `officeDog()` in `ui/yale.js`)
+- **The office dog** (Handsome Dan in the Yale theme; 2026-10-18, in the scene, option A): each status line (`toast()`, the green or red line at the
   top of the side panel, which stays as it was) also brings the lab mascot into the view in front of you, under the
   office's camera and lights, at half a researcher's height.
   - Way in (`danRoute()` in `ui/office.js`): on a floor, out of the lift and down the clear strip by the right edge to
-    the front corner; in the whole-building view, out of the front door, down the step to the plaza beside his statue.
+    the front corner; in the whole-building view, out of the front door, down the step to the plaza (beside his statue in the Yale theme).
     About 1.5 s at a trot; he pops in at the door. If the view changes while he's up, he's already sitting on the new one.
   - His line: an office tag over him with a green or red dot, one row or two balanced rows (72 characters at most; the
     status bar has it all). In the scene within a frame, opaque by 0.2 s, riding with him as he trots in.
@@ -289,10 +346,10 @@ the name and the clusters from `GET /api/site` (`ui/site.js`) and draws one floo
     head tilt and a droop.
   - He stays 6 s like the status bar, then the tag fades and he trots back out. A click on him or his tag sends him off
     (and opens what he brought, if anything). A new line while he's up swaps the tag and replays the reaction; one dog.
-  - Model: Kenney's Cube Pets dog (CC0, `assets/kenney-cube-pets/`), loaded at startup in the background and dressed
-    once. The pack colours everything from one palette texture (a shaded column per colour), so his fur's UVs move to
-    the cream column, the ears and the pack's flank patches to fawn (the patch again round his left eye); plus a stub
-    tail and a Yale-blue sweater with a white rib and "Y". Posed by hand in the pack's motions (no mixer), so trotting,
+  - Model: Kenney's Cube Pets dog (CC0, `assets/kenney-cube-pets/`), loaded at startup in the background, with a stub
+    tail. In the Yale theme he is dressed once as Handsome Dan: the pack colours everything from one palette texture (a
+    shaded column per colour), so his fur's UVs move to the cream column, the ears and the pack's flank patches to fawn
+    (the patch again round his left eye), plus a Yale-blue sweater with a white rib and "Y". Posed by hand in the pack's motions (no mixer), so trotting,
     sitting and reacting mix; nothing allocated per frame.
   - Switch: 🐶 at the foot of the side panel (`rcc-dan` in localStorage, on by default). Sounds only with Sound effects on.
 - **Scenes for notifications:** each new notification plays once (none for those already there when the office
@@ -420,16 +477,16 @@ the name and the clusters from `GET /api/site` (`ui/site.js`) and draws one floo
   the reasons in a Tools section); the hub keeps the reading lists, the hand-over record, the plan link
   and the task links. Make it work carries the tools to the lab master, whose drafts set task.json
   "code", "programs" and "cluster" from them.
-- **Approved checks** (2026-12-07, after PRA004's held-out test went missing): a note's "Approved checks"
+- **Approved checks** (2026-12-07, after a held-out test went missing): a note's "Approved checks"
   section lists each check the user approved, one line each, `- [<task> | open] <check> (the user, <date>)`, closed with
   `· done: ...` or `· dropped (...)`. Fock keeps it; the lab master's plan puts each line in a draft's brief, and
   `labprompt.py` gives each reviewed task (review and card runs) its own and the still-open lines, which the
   review shows done or files as open items (`questions.checks_in`).
-- **His own fixes don't hide his card** (2026-12-07, after LAB024's choices vanished): `hub/rcc run` records
+- **His own fixes don't hide his card** (2026-12-07, after a card's choices vanished): `hub/rcc run` records
   "requested by the lab master" when `RCC_LABMASTER` is set; the station's `fixes_only` is true when every step that
   ended after his review (or is running) was his; the office then keeps his card and a finished task's choices on
   the desk, while the task still waits for his next review.
-- **Card choices on another task** (same day, after the user's PRA005 fit choice was only recorded): a choice's
+- **Card choices on another task** (same day, after a fit choice for the next task was only recorded): a choice's
   `{"type": "followup", "task": ...}` starts that researcher on the task named (`actions.followup_run`), with
   the append rule; a `record` choice starts nothing.
 - **Work orders:** `hub/fock order "<what>" "<why>"` files W### in `hub/lab/fock/orders.json` (one open per
@@ -500,10 +557,10 @@ the name and the clusters from `GET /api/site` (`ui/site.js`) and draws one floo
   Each cycle, for every task without an active researcher, `fix_structures` moves a summary's 3D-viewer structure
   into `analysis/` when a researcher pointed it elsewhere (a POSCAR, CONTCAR or .vasp file in the task): it copies
   it to `analysis/<path, dashed>.vasp` and rewrites the summary, since the Mac fetches only `analysis/` and the
-  reports (event `structure_copied`; 2026-12-06, after PRB001's and LAB008's viewer 404s).
+  reports (event `structure_copied`; 2026-12-06, after two viewer 404s).
 - **Triage:** at most 2 fixes in a row per job; after that the task waits for the user. A continuation after a clean stop
   before the time limit isn't a fix and uses no round (below).
-- **Time limits** (I064, 2026-10-17): when a job ends, in any state, `stage_back` runs `rcc-stage out --since <its sbatch
+- **Time limits** (2026-10-17): when a job ends, in any state, `stage_back` runs `rcc-stage out --since <its sbatch
   time> --list` for the job's calculation folders (login-node file copies; only files the job itself wrote) and removes
   a `RUNNING` marker it left, unless another job of the task is queued or running. What it copied is in the check
   (`recovered`), the event log (`stage_out_repaired`), the triage brief and the desk-card timeline. The check reads
@@ -525,8 +582,8 @@ the name and the clusters from `GET /api/site` (`ui/site.js`) and draws one floo
   and Keep running, when its Slurm log shows an out-of-memory kill, a crash followed by 15 min of silence, or
   nothing it writes has changed for 3 h. For that last rule the station first reads the job's CPU time with
   `sstat` (`cpu_activity`): still growing means computing without writing (pw.x bands, one k-point per pool) or
-  spinning in an MPI hang, so it gets 12 h; the first look waits a cycle (2026-12-07, after PRA007).
-- **One researcher per task** (2026-12-06, after PRA004 got three at once): a run is active while its process
+  spinning in an MPI hang, so it gets 12 h; the first look waits a cycle (2026-12-07).
+- **One researcher per task** (2026-12-06, after a task got three at once): a run is active while its process
   lives, whatever its log says (claude -p writes a result line at the usage limit, then waits and carries on).
   `.rcc/pid` holds the pid and login node; a run on the other node is checked over ssh (one `ps` per node per minute;
   an unreachable node counts as active unless the log has ended). `rcc-run` refuses to start beside a live run, and
@@ -540,8 +597,8 @@ the name and the clusters from `GET /api/site` (`ui/site.js`) and draws one floo
 - **Helpers:**
   - `vasp_check.py`: plain-code convergence checks for VASP and QE (one rule per QE program);
   - `qe_io.py`: QE inputs, structures, moments, UPF identity and stale restart data (stdlib parsers);
-  - `viz_io.py`: `rcc-structure`, VASP and QE alike (structures, trajectories, moments, densities; stdlib only: the
-    station's python3 on Expanse has no usable numpy). A job folder with its own job.sh, a `done` marker and no VASP
+  - `viz_io.py`: `rcc-structure`, VASP and QE alike (structures, trajectories, moments, densities; stdlib only: some
+    clusters' system python3 has no usable numpy). A job folder with its own job.sh, a `done` marker and no VASP
     or QE inputs passes `vasp_check` as post-processing (a density reduction too large for the login node), unless
     its job.sh runs VASP or QE (then it fails: its calculations weren't found). `vasp_check` finds calculation folders
     up to 3 levels down (`<run>/<cell>/`), not inside another calculation folder;
@@ -602,7 +659,7 @@ the name and the clusters from `GET /api/site` (`ui/site.js`) and draws one floo
   1. `touch RUNNING`, then an EXIT trap that runs `rcc-stage out <dirs>` and removes `RUNNING` however the job ends;
   2. `RUN=$(rcc-stage in <dirs>)`;
   3. `trap 'exit 143' TERM`, so the time limit's TERM still runs the EXIT trap;
-  4. `STOP=$(rcc-stop-before <margin> "$RUN/<dir>"...)`, the program (srun on Expanse, mpirun on Bouchet) in the
+  4. `STOP=$(rcc-stop-before <margin> "$RUN/<dir>"...)`, the program (srun or mpirun, as the cluster notes say) in the
      foreground, never with `&` (a triage job once ran srun with `&` and every rank failed to read INCAR), `kill $STOP`.
 - **Ending at the time limit:** `rcc-stop-before` reads the time left from Slurm (`SLURM_JOB_END_TIME`, else `squeue
   %L`; never the script's `-t`, which a submit.txt line can change). At the margin it writes STOPCAR `LSTOP = .TRUE.`
@@ -620,7 +677,7 @@ the name and the clusters from `GET /api/site` (`ui/site.js`) and draws one floo
 ## How the Mac and clusters talk
 
 Everything goes through the SSH master connection in `~/.ssh/config`: `ControlMaster auto`,
-`ControlPersist 8h`, sockets `~/.ssh/cm-*`. The user logs in once per cluster with Duo; every later ssh,
+`ControlPersist 8h`, sockets `~/.ssh/cm-*`. The user logs in once per cluster with its two-factor login; every later ssh,
 scp and rsync reuses that connection. If it drops, `hub/rcc` says to run `ssh <cluster>` again. Work on
 the clusters keeps going without it.
 
@@ -631,15 +688,15 @@ the clusters keeps going without it.
 | Approvals, cancels, follow-ups | JSON piped into `ssh <c> "cat > run/inbox/<x>.json"`, then `touch run/poke` | `hub/rcc` |
 | New tasks | rsync the draft folder, then pipe `task.json` | `hub/push_task.py` |
 | Code, roles, standards, specs | rsync, never `--delete`; then restart the station | `hub/deploy.sh` |
-| Single files (review, paper PDF) | scp (SFTP protocol underneath) | `hub/rcc put-review`, `put-paper` |
+| Single files (review, paper PDF) | scp (SFTP protocol underneath; the review with `-p`) | `hub/rcc put-review` (`hub/reviewhold.py`), `put-paper` |
 
 ## A task's life
 
 1. **Plan.** The user asks the lab master on the desk. New work gets a plain-text plan first. He writes
    drafts (`hub/drafts/<slug>/`: BRIEF.md, task.json).
 2. **Create.** The user clicks Create. `push_task.py` checks the systems gate (a system must be converged,
-   unless the user overrides) and the code (task.json "code" is vasp or qe and matches its system's;
-   "programs" are that code's executables; no override), gives the next id for the project's code (`BTO003`; `LAB###` with no project; `hub/taskid.py`), copies the
+   unless the user overrides) and the code (task.json "code" is script, vasp or qe and matches its system's;
+   "programs" are that code's executables; no override), gives the next id for the project's code (`SIL003`; `LAB###` with no project; `hub/taskid.py`), copies the
    draft, and writes `.rcc/task.json` with status `new`.
 3. **Setup.** The station starts a setup researcher. It writes inputs, `job.sh` (and `submit.txt` if
    the parts need different sizes), and `REPORT-setup.md`, sized with `rcc-usage plan`. Status:
@@ -684,9 +741,9 @@ Task statuses: `new`, `queued`, `working` (a researcher is running), `job_runnin
 |---|---|
 | `bin/`, `station/`, `hooks/`, `config/` | The deployed kit (owner-only, `chmod 700`) |
 | `run/` | `heartbeat.json`, `events.jsonl`, `state.json` (jobs, queue), `settings.json`, `inbox/`, `usage.jsonl` (ledger) |
-| `tasks/<ID>-slug/` | One folder per task (below): `<CODE><NNN>`, the project's code (BTO001) or LAB for work with no project |
-| scratch | Where jobs run: `RCC_SCRATCH_RUNS` in `cluster/config/clusters/<cluster>.env` (Bouchet's is purged after 30 days) |
-| `pseudo/` (next to `rcc/`) | QE pseudopotentials: `SSSP_1.3.0_PBE_precision/` and `SSSP_1.3.0_PBEsol_precision/` (installed 2026-10-16 from Materials Cloud with their JSON of cutoffs, every md5 checked) and the user's older efficiency set `PseudopotQE/`; local.env's `RCC_SSSP_PBE`, `RCC_SSSP_PBESOL` |
+| `tasks/<ID>-slug/` | One folder per task (below): `<CODE><NNN>`, the project's code (SIL001) or LAB for work with no project |
+| scratch | Where jobs run: `RCC_SCRATCH_RUNS` in `cluster/config/clusters/<cluster>.env` (often purged after a few weeks) |
+| pseudopotentials | The DFT pack's QE sets (SSSP from Materials Cloud, with their JSON of cutoffs), where local.env's `RCC_SSSP_PBE` and `RCC_SSSP_PBESOL` say |
 
 A task folder:
 - `BRIEF.md`; `REPORT-<role>.md` with a Status line (READY, NEEDS_DECISION, BLOCKED); a later step appends its
@@ -720,7 +777,7 @@ A task folder:
   functional and one pseudopotential set), with no override.
 - **POTCARs:** never leave the cluster. The results rsync excludes them, the guard blocks reading them,
   and `rcc-potcar` prints only TITEL lines.
-- **No local copies of cluster data** beyond the small result files. `~/Documents` is iCloud.
+- **No local copies of cluster data** beyond the small result files (keep them out of folders a cloud drive syncs).
 - **The hub:** listens on 127.0.0.1 only; actions need its per-run token.
 
 ## Known gaps
@@ -740,11 +797,11 @@ A task folder:
 |---|---|
 | Start | Open the app (it starts the hub) |
 | Restart the hub after editing `hub/server.py` | Quit and reopen the app, when no lab master, Hartree or Fock run is active. Edits to `hub/actions.py`, `ui_state.py`, `notebooks.py` and their helpers apply within seconds without one |
-| Ship cluster code | `hub/deploy.sh <cluster>` (e.g. `expanse`): copies the kit, fills in the owner's name, and restarts the station |
-| See a station | `hub/rcc expanse status`; its log is `run/events.jsonl` |
-| Reconnect | `ssh expanse` in Terminal (Duo); check with `ssh -O check expanse` |
+| Ship cluster code | `hub/deploy.sh <cluster>`: copies the kit, fills in the owner's name, and restarts the station |
+| See a station | `hub/rcc <cluster> status`; its log is `run/events.jsonl` |
+| Reconnect | `ssh <cluster>` in Terminal (its two-factor login); check with `ssh -O check <cluster>` |
 | Rebuild the app and tools | `app/build.sh` |
-| Refresh the guide's screenshots | `~/anaconda3/bin/python docs/guide/make_shots.py` |
+| Refresh the guide's screenshots (a lab's own guide) | `python3 docs/guide/make_shots.py` |
 | Logs | App `~/Library/Logs/ResearchCommandCenter.log`; hub `hub/lab/server.log`, `hub/lab/actions.log`; agents `hub/lab/logs/`, `hub/literature/logs/`, `hub/lab/fock/logs/` |
 | See Fock's threads | `python3 hub/questions.py list`, or `show <slug>` for one thread |
 | See Hartree's lists and threads | `python3 hub/readinglists.py list`, or `show L009`; a list's revisions: `hub/lit log --list L009` |

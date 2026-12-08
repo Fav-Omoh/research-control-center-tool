@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- Test page for ui/structure.js (thumbnails + viewer and its tools). Not used by the office.
-     Open it from a hub or a static server on the project folder; the tool cases need the viewer exports in results/
-     (LAB004, a kept lab task) and the synthetic fixture in ui/test-fixtures/viewer/. -->
+     Open it from a hub or a static server on the project folder; the tool cases use the synthetic fixture in
+     ui/test-fixtures/viewer/ (add a task's exports from results/ to files and cases to try your own). -->
 <html>
 <head>
   <meta charset="utf-8">
@@ -26,13 +26,11 @@
   <script type="module">
     import { openStructure, structureThumb, parseStructure } from "/ui/structure.js";
     const files = [
-      ["Cubic SrTiO3 (LAB004)", "/results/LAB004-srtio3-cubic-scf-expanse/analysis/srtio3.vasp"],
-      ["Synthetic BaTiO3", "/ui/test-fixtures/viewer/bto.vasp"],
+      ["Synthetic perovskite (ABO3)", "/ui/test-fixtures/viewer/abo3.vasp"],
     ];
     // Viewer tools: each structure has rcc-structure's <name>.view.json next to it.
     window.cases = {
-      sto: { title: "LAB004 · SrTiO3 charge density", url: "/results/LAB004-srtio3-cubic-scf-expanse/analysis/srtio3.vasp" },
-      bto: { title: "Synthetic BaTiO3 · spin, difference, noncollinear moments", url: "/ui/test-fixtures/viewer/bto.vasp" },
+      abo3: { title: "Synthetic perovskite · spin, difference, noncollinear moments", url: "/ui/test-fixtures/viewer/abo3.vasp" },
     };
     window.openStructure = openStructure;
     window.parseStructure = parseStructure;

@@ -1,6 +1,6 @@
 // Who the lab works for and its clusters, from site.env (hub/site_config.py): GET /api/site from the hub, else the copy
 // in ui/state.json (ui/serve.sh, no hub), else a one-cluster example. The office draws one floor per cluster.
-const FALLBACK = { owner: "PI", pronouns: "they/them", default_cluster: "cluster",
+const FALLBACK = { owner: "PI", pronouns: "they/them", default_cluster: "cluster", theme: "", local: false,
                    clusters: [{ id: "cluster", name: "Cluster", place: "", style: "brick" }] };
 
 async function load() {

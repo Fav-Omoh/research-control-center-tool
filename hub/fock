@@ -30,7 +30,8 @@ facts="$(python3 hub/memory.py index --for fock ${project:+--project "$project"}
   python3 hub/library.py brief 2>/dev/null || echo "Couldn't list it; see hub/library/library.json."
 } > "$LAB/fock/.system-prompt.md"
 python3 hub/memory.py seen --by fock ${project:+--project "$project"} > /dev/null 2>&1 || true   # for "archive?"
-ARGS=(--model claude-opus-5-5 --effort max --settings "$ROLE/settings.json" --system-prompt-file "$LAB/fock/.system-prompt.md" --system-prompt-snapshot off
+python3 hub/site_config.py settings "$ROLE/settings.json" > "$LAB/fock/.settings.json"   # {{PRIVATE_DIR}} rules: site.env
+ARGS=(--model claude-opus-5-5 --effort max --settings "$LAB/fock/.settings.json" --system-prompt-file "$LAB/fock/.system-prompt.md" --system-prompt-snapshot off
       --tools "Read,Glob,Grep,Write,Edit,Bash,WebSearch,WebFetch" --strict-mcp-config --disable-slash-commands
       --max-turns 30 --output-format stream-json --verbose --include-partial-messages)
 case "$LAB/" in "$HERE"/*) ;; *) ARGS+=(--add-dir "$LAB/questions") ;; esac   # a test lab outside the project

@@ -35,13 +35,13 @@ partitions and billing. Choose the job's layout from them rather than copying th
 - If it says "no records" or "rough", keep the template's request and say so; `rcc-usage like` gives
   the plain time and memory estimate.
 - In REPORT-setup.md, put the chosen layout, its estimate and cost, and the records it scaled from in
-  the settings table (`Layout | shared, 64 cores, KPAR 8, NCORE 4, ~27 min, ~28 SU | rcc-usage plan (BTO016 int_s0)`).
+  the settings table (`Layout | shared, 64 cores, KPAR 8, NCORE 4, ~27 min, ~28 SU | rcc-usage plan (SIL016 int_s0)`).
 - When parts of one job need different sizes (a scaling test: one layout per array element), keep one
   job.sh and write `submit.txt` next to it: one line of sbatch options per job, e.g.
   `--array=0 --ntasks-per-node=16 --mem=32G -t 01:10:00`. Only sizing options (array, nodes, ntasks,
   cpus-per-task, mem, time, partition, job-name). On approval the station runs `sbatch <line> job.sh`
   for each line, after Slurm accepts every line with `--test-only`, and checks the task once all of them
-  end. On Expanse, shared takes at most 127 cores per job and 243 GB: 128 cores go to compute.
+  end. The cluster notes give each partition's limits.
 
 ## Report format
 
@@ -81,23 +81,23 @@ notebook and the lab notebook, so keep it short and exact. No prose beyond what'
 
 ```json
 {
-  "title": "Tetragonal BaTiO3 band structure (PBE, experimental structure)",
+  "title": "Silicon band structure (PBE, experimental lattice constant)",
   "question": "One sentence: what this step set out to answer or produce.",
   "why": "One line: what this result unlocks for the project (the next step it enables or the choice it settles).",
   "headline": "One or two sentences with the result, including the key number and unit.",
-  "results": [{"quantity": "Band gap", "value": "1.678", "unit": "eV", "note": "indirect, A to Γ"}],
-  "method": [{"setting": "Functional", "value": "PBE"}, {"setting": "k-path", "value": "Γ–X–M–Γ–Z–R–A–Z"}],
+  "results": [{"quantity": "Band gap", "value": "0.61", "unit": "eV", "note": "indirect, Γ to near X"}],
+  "method": [{"setting": "Functional", "value": "PBE"}, {"setting": "k-path", "value": "L–Γ–X–U|K–Γ"}],
   "figures": [{"file": "analysis/bands.png", "caption": "Band structure, VBM at 0 eV"}],
   "structure": {"file": "analysis/relaxed.vasp", "caption": "Relaxed cell"},
   "decisions": [{"question": "Short question for {{OWNER}}", "options": [{"label": "2-5 word choice", "detail": "cost or effect, one line", "recommended": true}]}],
-  "caveats": ["PBE underestimates the gap (experiment ~3.2 eV)"],
+  "caveats": ["PBE underestimates the gap (experiment ~1.17 eV)"],
   "next": ["Optional follow-ups, one line each"],
-  "lessons": [{"lesson": "srun pw.x aborts in MPI_Init on Expanse's QE 7.5; launch with mpirun -np $SLURM_NTASKS", "why": "job 55089548 died in 18 s"}]
+  "lessons": [{"lesson": "srun pw.x aborts in MPI_Init with this cluster's QE module; launch with mpirun -np $SLURM_NTASKS", "why": "the job died in 18 s"}]
 }
 ```
 
 {{OWNER}} reads a short card built from `why`, `headline`, the first figure and `structure`, so write
-those for them: the point first, no jargon beyond what a DFT researcher uses, no file lists. Put the
+those for them: the point first, no jargon beyond what a researcher in the field uses, no file lists. Put the
 most important figure first. For `structure`, put the one structure that matters most (the relaxed
 one, or the input for a setup) in `analysis/<name>.vasp` as your code's notes say; omit it if no
 structure applies. The 3D viewer finds the trajectory, moments and density that `rcc-structure` wrote with the same

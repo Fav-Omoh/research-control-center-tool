@@ -9,7 +9,7 @@ check, but say so if you see evidence it's wrong.
   with `rcc-py analysis/gap.py`. It runs sandboxed, with numpy, scipy and matplotlib available (no
   pymatgen or ase). It can write only inside your task directory, has no network, and cannot see
   POTCARs. It can read other tasks' folders and scratch outputs, so load an earlier task's results
-  (for example `../BTO014-dopant-site-energies/analysis/scan.json`) instead of copying numbers
+  (for example `../SIL014-vacancy-energies/analysis/scan.json`) instead of copying numbers
   by hand. Save figures with `savefig`, since there is no display. Figures get the lab's journal style
   automatically (serif text with LaTeX-style math, a full box with inward ticks, a colorblind-safe palette,
   single-column size, 300 dpi): don't set fonts, colors or styles unless a plot needs it. Label every axis as

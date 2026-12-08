@@ -3,9 +3,12 @@
     python3 hub/site_config.py render [file ...]     print the files (or stdin) with {{OWNER}} and friends filled in
     python3 hub/site_config.py get <KEY>             print one setting (shell scripts use the same file by sourcing it)
     python3 hub/site_config.py clusters              print the cluster ids, one per line, first = the default
+    python3 hub/site_config.py settings <file>       print an agent's settings.json with its {{CLUSTER}} and {{PRIVATE_DIR}}
+                                                     rules written once per cluster and per private folder
 
 A project with no site.env yet reads site.example.env, so the tests and a first look at the office work before setup.
 """
+import json
 import os
 import re
 import sys
@@ -32,7 +35,7 @@ SITE = load()
 MAILTO = SITE.get("RCC_MAILTO", "")
 OWNER = SITE.get("RCC_OWNER") or "PI"                        # the person the lab works for: their name in prompts and the office
 PRONOUNS = SITE.get("RCC_OWNER_PRONOUNS") or "they/them"
-OWNER_ABOUT = SITE.get("RCC_OWNER_ABOUT") or "a computational materials researcher (DFT with VASP and Quantum ESPRESSO)"
+OWNER_ABOUT = SITE.get("RCC_OWNER_ABOUT") or "a computational scientist running simulations on HPC clusters"
 
 
 def _cluster_ids():
@@ -71,11 +74,13 @@ def local_zone():
 CLUSTER_LIST = [_cluster(c, n) for n, c in enumerate(_cluster_ids())]
 CLUSTERS = {c["id"]: c["kit"] for c in CLUSTER_LIST}           # each cluster's kit folder, first = the default
 DEFAULT_CLUSTER = CLUSTER_LIST[0]["id"] if CLUSTER_LIST else ""
+PRIVATE_DIRS = (SITE.get("RCC_PRIVATE_DIRS") or "").split()   # folders on this Mac no agent reads (licensed files, keys)
+THEME = (SITE.get("RCC_THEME") or "").strip().lower()      # "yale": the Yale touches in the office
 ZONES = {c["id"]: c["zone"] for c in CLUSTER_LIST}
 
 
 def cluster_names(joiner="and"):
-    """'Bouchet and Expanse', for prompts and messages."""
+    """'Alpha and Beta', for prompts and messages."""
     names = [c["name"] for c in CLUSTER_LIST]
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " {} ".format(joiner) + names[-1] if names else ""
 
@@ -84,7 +89,32 @@ def public():
     """What the office needs to know (GET /api/site): no paths, no accounts."""
     return {"owner": OWNER, "pronouns": PRONOUNS,
             "clusters": [{k: c[k] for k in ("id", "name", "place", "style")} for c in CLUSTER_LIST],
-            "default_cluster": DEFAULT_CLUSTER}
+            "default_cluster": DEFAULT_CLUSTER, "theme": THEME,
+            "local": os.path.isfile(os.path.join(HERE, "ui", "local.js"))}      # the lab's own office touches
+
+
+def settings(path):
+    """An agent's settings.json with each permission rule that says {{CLUSTER}} written once per cluster in site.env
+    (`hub/rcc <cluster> approve` and the like, denied by the lab's own cluster ids) and each that says {{PRIVATE_DIR}}
+    once per folder in RCC_PRIVATE_DIRS (folders on this Mac no agent reads); with none, the rule goes."""
+    fills = {"{{CLUSTER}}": list(CLUSTERS), "{{PRIVATE_DIR}}": PRIVATE_DIRS}
+    with open(path) as f:
+        s = json.load(f)
+    for kind, rules in (s.get("permissions") or {}).items():
+        if isinstance(rules, list):
+            out = []
+            for r in rules:
+                key = next((k for k in fills if k in r), None)
+                out += [r] if key is None else [r.replace(key, v) for v in fills[key]]
+            s["permissions"][kind] = out
+    return s
+
+
+def settings_file(path, out):
+    """settings(path), written to out (the run's own copy); returns out."""
+    with open(out, "w") as f:
+        json.dump(settings(path), f, indent=2)
+    return out
 
 
 def lab_note(name):
@@ -123,6 +153,8 @@ def main(argv):
         print({"RCC_OWNER": OWNER, "RCC_OWNER_PRONOUNS": PRONOUNS}.get(argv[1], SITE.get(argv[1], "")))
     elif argv[:1] == ["clusters"]:
         print("\n".join(CLUSTERS))
+    elif argv[:1] == ["settings"] and len(argv) == 2:
+        print(json.dumps(settings(argv[1]), indent=2))
     else:
         sys.exit(__doc__)
 

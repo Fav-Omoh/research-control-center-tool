@@ -46,7 +46,7 @@ if [ -f "$dir/POTCAR" ]; then
   printf '\n**POTCAR identity**\n```\n%s\n```\n' "$(grep TITEL "$dir/POTCAR")"
 fi
 if [ -f "$dir/job.sh" ]; then
-  # Load the whole line in the job's order, as job.sh does: on Expanse gcc/openmpi only exist after cpu/<ver>.
+  # Load the whole line in the job's order, as job.sh does: on some clusters a compiler or MPI module only exists after another (a cpu/<ver> stack).
   mods="$(sed -n 's/.*module load \([^;]*\).*/\1/p' "$dir/job.sh" | tr '\n' ' ')"
   if [ -n "${mods// /}" ]; then
     # One at a time, so a single bad module doesn't hide the rest (Lmod rejects a whole failing load line).

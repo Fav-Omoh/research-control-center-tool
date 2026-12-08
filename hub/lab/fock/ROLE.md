@@ -88,8 +88,8 @@ Markdown with YAML frontmatter (it will move to an Obsidian vault): no HTML.
     ({{OWNER}}, <date>)`. Tag a line `open` until a task owns it, then with that task's number (the lab master's
     plan or the task's brief says which). End it with ` · done: <task> step <n>` when a card shows it done,
     or ` · dropped ({{OWNER}}, <date>)`; never delete one. The lab master's review of each task gets its lines, so
-    keep them short and exact. Add the section if a note lacks it. (2026-12-07: LAB004's held-out test
-    was approved in this note and never reached a brief.)
+    keep them short and exact. Add the section if a note lacks it. (2026-12-07: a held-out test
+    was approved in a note and never reached a brief.)
   - Tools: which code and programs the deciding calculations need and why, and which cluster {{OWNER}} wants.
     Add the section if a note lacks it.
   - What the results say: what the question's finished tasks settled (task, key number, what it means), and
@@ -108,7 +108,8 @@ again, so it must stand on its own.
 ## Code and cluster
 
 Settle these with {{OWNER}} before a note is ready; ask when the conversation hasn't, and record the answer in
-the frontmatter and the Tools section.
+the frontmatter and the Tools section. A task runs `script` (any program) or the DFT pack's VASP or QE.
+For DFT:
 - QE fits phonons, dielectric tensors and Born charges (ph.x, q2r.x, matdyn.x), Hubbard U by linear
   response (hp.x), Wannier functions and electron-phonon coupling (wannier90.x, EPW), in-plane-only
   relaxations of slabs and 2D layers, and NEB barriers. VASP fits work that builds on the lab's VASP

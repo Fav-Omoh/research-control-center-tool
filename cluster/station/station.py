@@ -90,7 +90,7 @@ def heartbeat(cfg, note="ok"):
 
 def other_station(started):
     """(host, pid) of another station that wrote the heartbeat since this one last did, or None. Two stations once
-    ran together on Bouchet's two login nodes for hours (2026-12-06): each stop request stopped one of them
+    ran together on a cluster's two login nodes for hours (2026-12-06): each stop request stopped one of them
     and the deploy then started another, and both checked and launched the same work."""
     hb = load_json(os.path.join(RUN, "heartbeat.json"), {})
     if (hb.get("host"), hb.get("pid")) == (HOST, os.getpid()) or hb.get("note") in ("stopped", "once"):
@@ -144,7 +144,7 @@ def pid_alive(pid, host):
 def run_state(task_dir):
     """none | active | finished | crashed, for the task's current researcher run. A run whose process is alive is
     active whatever its log says (2026-12-06: claude -p writes a "result" line when it hits the usage limit,
-    then waits and carries on; PRA004's step 9 finished its fits an hour after the station had recorded it as ended,
+    then waits and carries on; a task's step 9 finished its fits an hour after the station had recorded it as ended,
     while two more researchers were started beside it). A run on the other login node is asked over ssh."""
     pid_file = os.path.join(task_dir, ".rcc", "pid")
     if not os.path.isfile(pid_file):
@@ -166,7 +166,7 @@ def run_state(task_dir):
 def fixes_since_review(task_dir, meta):
     """True when a review exists and every step that ended after it (or is still running) was one the lab master sent
     himself: report-only fixes, by his role, so the card he wrote with that review still stands and the desk keeps
-    its choices (2026-12-07: LAB024's ENCUT and EDIFFG choices vanished while his own report fix ran)."""
+    its choices (2026-12-07: a card's ENCUT and EDIFFG choices vanished while his own report fix ran)."""
     review = os.path.join(task_dir, "REVIEW-labmaster.md")
     if not os.path.isfile(review):
         return False
@@ -177,7 +177,7 @@ def fixes_since_review(task_dir, meta):
 
 def report_status(task_dir, role, since=None):
     """The last Status line of REPORT-<role>.md: a later step appends a part with its own Status line, as the hub's
-    timeline reads it (2026-12-06: PRA006's step 5 appended NEEDS_DECISION under part 1's READY, and the first
+    timeline reads it (2026-12-06: a task's step 5 appended NEEDS_DECISION under part 1's READY, and the first
     line would have marked the task done with two decisions unseen). With since (a step's start stamp): NO_REPORT unless the report was written
     after it, so a run that wrote nothing can't pass an earlier step's report off as its own (2026-12-06: three
     PRC analyses stopped on Claude's usage limit and the desk showed the morning's reports as their results)."""
@@ -197,7 +197,7 @@ def report_status(task_dir, role, since=None):
     return "NO_REPORT"
 
 
-# Why a researcher run ended without its work (2026-12-03: "so I know why it failed"). LAB016 and LAB017 sat on
+# Why a researcher run ended without its work (2026-12-03: "so I know why it failed"). Two tasks sat on
 # the desk as NO_REPORT, "reply to the researcher", when Claude's sign-in had expired on both clusters and every run
 # stopped on its first turn. The run's last line says why; the desk shows it, with Try again.
 SIGN_IN = re.compile(r"authenticat|auth login|setup-token|oauth|not logged in|log ?in again|sign ?in again|/login", re.I)
@@ -446,7 +446,7 @@ def newest_input(task_dir, top):
     for r, ds, fs in os.walk(top):
         ds[:] = [d for d in ds if not d.startswith((".", "archive", "analysis", "refs"))
                  and not (r == task_dir and os.path.isfile(os.path.join(r, d, "job.sh")))]
-        t = max([t] + [os.path.getmtime(os.path.join(r, f)) for f in fs        # reports aren't inputs (I042)
+        t = max([t] + [os.path.getmtime(os.path.join(r, f)) for f in fs        # reports aren't inputs
                        if not f.startswith(("slurm-", "REPORT-", "SUMMARY-", "REVIEW-", "."))])
     return t
 
@@ -482,14 +482,14 @@ def prepared_dir(task_dir, meta):
 
 
 # ---------- frozen jobs (2026-12-06) ----------
-# LAB024's pair job: one of its 26 VASP processes was killed for memory at 17:54, the other 25 waited for it, and
+# A pair job: one of its 26 VASP processes was killed for memory at 17:54, the other 25 waited for it, and
 # Slurm said RUNNING for 20 hours while nothing was written; the station only acts on jobs that ended. Each cycle a
 # running job is flagged frozen when its Slurm log shows an OOM kill, or when neither its Slurm log nor anything of
 # the task in scratch changed for FROZEN_HOURS. The desk then offers Cancel the frozen job (scancel that job only;
 # the next cycle checks what it left and starts triage, as after any failure) or Keep running.
 FROZEN_HOURS = 3
 OOM_KILL = re.compile(r"oom[_-]kill|Out Of Memory", re.I)
-# A crash the job never recovered from (2026-12-06, PRB002's erba: "Cannot open file 'CHGCAR': No such device", a
+# A crash the job never recovered from (2026-12-06: "Cannot open file 'CHGCAR': No such device", a
 # few ranks never exited, and the job sat 9 h at RUNNING). Job scripts retry once, so a crash message alone isn't
 # frozen: it is when the log has then been silent for CRASH_QUIET.
 CRASHED = re.compile(r"Fortran runtime error|Error termination|Job step aborted|PMI_Abort|forrtl: severe|"
@@ -539,7 +539,7 @@ def newest_mtime(paths, depth=3, limit=5000):
 
 def element_scratch(task_dir, log, root):
     """The scratch folders of the calculations one array element runs (from its job.sh, plan.job_groups), so a
-    quiet element is judged on its own files: PRB002's erba waited 9 h for the other cells to stop writing."""
+    quiet element is judged on its own files: one element waited 9 h for the other cells to stop writing."""
     m = re.match(r"slurm-\d+_(\d+)\.out$", os.path.basename(log))
     if not m or not root:
         return None
@@ -562,7 +562,7 @@ CPU_SEEN = {}          # job or array element id -> (epoch, {step: CPU seconds})
 def in_queue(bases):
     """{job or array element id: raw job id} for what is still in Slurm's queue (squeue), None when squeue can't say.
     An array counts as running while any element runs, so its finished elements must be told apart (the user,
-    2026-12-07: PRA005's elements 0 and 1 finished at 03:44 and 03:46 and were flagged frozen at 03:55)."""
+    2026-12-07: an array's elements 0 and 1 finished at 03:44 and 03:46 and were flagged frozen at 03:55)."""
     try:
         p = subprocess.run(["squeue", "-h", "-j", ",".join(sorted(bases)), "-o", "%i %A"], stdout=subprocess.PIPE,
                            stderr=subprocess.DEVNULL, universal_newlines=True, timeout=30)
@@ -577,7 +577,7 @@ def cpu_activity(ids, now, queue=None):
     """{id: "busy" | "idle" | "first" | None} for running jobs or array elements (35994810_2): busy when one of its
     Slurm steps used more CPU time since the station's last look, first on the first look, None when Slurm can't say.
     A quiet job whose CPUs are busy is computing, or spinning in an MPI hang (MPI busy-waits), so it gets
-    QUIET_BUSY_HOURS before it is flagged, not FROZEN_HOURS (2026-12-07: PRA007's pw.x bands, one k-point per
+    QUIET_BUSY_HOURS before it is flagged, not FROZEN_HOURS (2026-12-07: a pw.x bands run, one k-point per
     node group and nothing written until it's done, were flagged after 3 h with every core busy)."""
     raw = queue if queue is not None else (in_queue({i.split("_")[0] for i in ids}) or {})
     result = {}
@@ -700,8 +700,8 @@ def keep_reports(task_dir, meta):
 
 def fix_structures(task_dir):
     """A summary's 3D-viewer structure must sit under analysis/, the only folder the Mac fetches besides the reports
-    and summaries (2026-12-06: PRB001's setup card pointed at pair-up/relax/POSCAR and the viewer showed a 404;
-    LAB008 had scf/POSCAR). If a summary names a POSCAR, CONTCAR or .vasp file elsewhere in the task, copy it to
+    and summaries (2026-12-06: a setup card pointed at pair-up/relax/POSCAR and the viewer showed a 404;
+    another had scf/POSCAR). If a summary names a POSCAR, CONTCAR or .vasp file elsewhere in the task, copy it to
     analysis/<its path, dashed>.vasp and point the summary there. Returns [(old, new)] for what it moved."""
     moved, top = [], os.path.realpath(task_dir)
     for path in glob.glob(os.path.join(task_dir, "SUMMARY-*.json")):
@@ -749,7 +749,7 @@ def launch(task_dir, meta, role, instructions, reason, cfg):
                          universal_newlines=True)
     ok = out.returncode == 0
     if not ok and "already active" in out.stdout:      # another run still works here: keep the request queued,
-        os.remove(os.path.join(task_dir, rel))          # record no step (PRA004's step 12 began and never ended)
+        os.remove(os.path.join(task_dir, rel))          # record no step (a step 12 once began and never ended)
         event("researcher_deferred", task=meta.get("id"), role=role, detail=out.stdout.strip()[-200:])
         return False
     steps.append({"n": number, "role": role, "brief": rel, "started": stamp(),
@@ -913,9 +913,9 @@ def batch_info(ids, info):
 
 def stage_back(task_dir, ids, sub, state):
     """After a job ends, in any state: copy back the outputs its own stage-out missed, then clear the RUNNING marker it
-    left. At the time limit Slurm kills job.sh's EXIT trap 30 s after its TERM: T023's job 54592014 got only XDATCAR
-    back, OUTCAR, OSZICAR and CONTCAR stayed in scratch, RUNNING stayed, and the check said "No OUTCAR" (I064,
-    2026-10-02). rcc-stage out runs for the job's calculation folders, for files changed since the job was submitted (its
+    left. At the time limit Slurm kills job.sh's EXIT trap 30 s after its TERM: one job got only XDATCAR
+    back, OUTCAR, OSZICAR and CONTCAR stayed in scratch, RUNNING stayed, and the check said "No OUTCAR"
+    (2026-10-02). rcc-stage out runs for the job's calculation folders, for files changed since the job was submitted (its
     own outputs, never an older run's), here on the login node (file copies only). The marker goes only when no other job
     of the task is still queued or running. Returns {"copied": [...], "running_removed": [...]} (plus "note" when rcc-stage
     failed), or None when there was nothing to do."""
@@ -941,15 +941,19 @@ def stage_back(task_dir, ids, sub, state):
                 done["note"] = "rcc-stage out: " + " ".join(out.stderr.split())[-300:]
         except (OSError, subprocess.SubprocessError) as exc:
             done["note"] = "rcc-stage out: {}".format(exc)[:300]
-    live = [j for j in job_ids(task_dir) if j not in ids and not state["jobs"].get(j, {}).get("handled")
-            and state["jobs"].get(j, {}).get("state", "PENDING") not in TERMINAL]
-    if not live:
+    if not live_jobs(task_dir, state, skip=ids):
         for d in sorted({sub or "."} | set(dirs)):
             marker = os.path.normpath(os.path.join(task_dir, d, "RUNNING"))
             if os.path.isfile(marker):
                 os.remove(marker)
                 done["running_removed"].append(d)
     return done if done["copied"] or done["running_removed"] or done.get("note") else None
+
+
+def live_jobs(task_dir, state, skip=()):
+    """The task's jobs not handled and not ended, by the station's last sacct (a job sacct hasn't listed yet counts)."""
+    return [j for j in job_ids(task_dir) if j not in skip and not state["jobs"].get(j, {}).get("handled")
+            and state["jobs"].get(j, {}).get("state", "PENDING") not in TERMINAL]
 
 
 def on_job_finished(task_dir, meta, job_id, info, state, cfg, others=()):
@@ -968,7 +972,7 @@ def on_job_finished(task_dir, meta, job_id, info, state, cfg, others=()):
                   if recovered["running_removed"] else "",
                   recovered.get("note", "")) if x))
     result = vasp_check.check(task_dir, job_id, info["state"], info["exit"],
-                              sub=sub, kind=meta.get("kind", ""), also=others)
+                              sub=sub, kind=meta.get("kind", ""), also=others, code=meta.get("code") or "")
     if recovered:
         result["recovered"] = recovered
     os.makedirs(os.path.join(task_dir, ".rcc", "checks"), exist_ok=True)
@@ -1228,6 +1232,31 @@ def process_inbox(state):
 
 # ---------- one cycle ----------
 
+def researcher_finished(task_dir, meta, run, state, cfg):
+    """Record how a researcher's step ended (run "finished" or "crashed") and set the task's status."""
+    role = meta["steps"][-1]["role"] if meta.get("steps") else "?"
+    status = "CRASHED" if run == "crashed" else \
+        report_status(task_dir, role, since=(meta["steps"][-1] if meta.get("steps") else {}).get("started"))
+    err = run_error(os.path.join(task_dir, ".rcc", "run.jsonl"), crashed=run == "crashed")
+    if err and status == "NO_REPORT":
+        status = "RUN_FAILED"                   # the run itself failed (sign-in, turn limit), not the researcher
+    if err:
+        meta["steps"][-1]["run_error"] = err
+        if status not in ("RUN_FAILED", "CRASHED"):     # its report counts; say how the run ended
+            meta["steps"][-1]["run_note"] = "report written, then the run stopped: " + err["text"]
+        if err.get("sign_in"):
+            claude_auth(cfg, force=True)        # the office warns now, not in 30 min
+    meta["steps"][-1].update({"ended": stamp(), "report_status": status})
+    if role == "analysis" and status == "READY":
+        # Not done while its jobs run: the task waits on them and their end routes it (an analysis
+        # follow-up once ended READY while its array's relax elements still ran, and the desk offered Accept).
+        meta["status"] = "job_running" if live_jobs(task_dir, state) else "done"
+    else:
+        meta["status"] = "waiting_owner"
+    save_task(task_dir, meta)
+    event("researcher_finished", task=meta.get("id", os.path.basename(task_dir)), role=role, status=status)
+
+
 def cycle(state, cfg):
     importlib.reload(qe_io)       # pick up deployed checker changes without a restart (QE parsers first)
     importlib.reload(vasp_check)
@@ -1246,21 +1275,7 @@ def cycle(state, cfg):
         try:
             run = run_state(task_dir)
             if meta.get("status") == "working" and run in ("finished", "crashed"):
-                role = meta["steps"][-1]["role"] if meta.get("steps") else "?"
-                status = "CRASHED" if run == "crashed" else \
-                    report_status(task_dir, role, since=(meta["steps"][-1] if meta.get("steps") else {}).get("started"))
-                err = run_error(os.path.join(task_dir, ".rcc", "run.jsonl"), crashed=run == "crashed")
-                if err and status == "NO_REPORT":
-                    status = "RUN_FAILED"                   # the run itself failed (sign-in, turn limit), not the researcher
-                if err:
-                    meta["steps"][-1]["run_error"] = err
-                    if err.get("sign_in"):
-                        claude_auth(cfg, force=True)        # the office warns now, not in 30 min
-                meta["steps"][-1].update({"ended": stamp(), "report_status": status})
-                meta["status"] = "done" if (role == "analysis" and status == "READY") \
-                    else "waiting_owner"
-                save_task(task_dir, meta)
-                event("researcher_finished", task=name, role=role, status=status)
+                researcher_finished(task_dir, meta, run, state, cfg)
             elif run == "active":
                 active += 1
             if run != "active":                             # never while a researcher may be writing the summary
@@ -1302,8 +1317,8 @@ def cycle(state, cfg):
         try:
             on_job_finished(task_dir, meta, jid, batch_info(ids, info), state, cfg, others=ids[1:])
         except Exception as exc:
-            # A check that breaks must not leave the task saying "job running" with nothing said (LAB012,
-            # 2026-10-20): the task keeps the error and where it happened, the office shows it with Recheck.
+            # A check that breaks must not leave the task saying "job running" with nothing said
+            # (2026-10-20): the task keeps the error and where it happened, the office shows it with Recheck.
             where = next((ln.strip() for ln in reversed(traceback.format_exc().splitlines()) if ln.strip().startswith("File ")), "")
             detail = "job check: {}{}".format(exc, " ({})".format(where.replace(os.path.dirname(os.path.abspath(__file__)) + "/", "")) if where else "")[:300]
             event("error", task=meta.get("id"), job=jid, detail=detail)
@@ -1415,9 +1430,10 @@ def cmd_status(args):
           "{max_triage_rounds} triage rounds per job, {max_clean_stops} clean stops in a row".format(**cfg))
     for task_dir, meta in all_tasks():
         last = (meta.get("steps") or [{}])[-1]
-        print("task      {:32} {:13} last step: {} {}".format(
+        print("task      {:32} {:13} last step: {} {}{}".format(
             meta.get("id", "?"), meta.get("status", "?"), last.get("role", "-"),
-            last.get("report_status", "(running)" if run_state(task_dir) == "active" else "")))
+            last.get("report_status", "(running)" if run_state(task_dir) == "active" else ""),
+            " ({})".format(last["run_note"]) if last.get("run_note") else ""))
     state = load_json(os.path.join(RUN, "state.json"), {"jobs": {}, "queue": []})
     for jid, rec in sorted(job_records(state).items()):
         print("job       {} {:12} {}".format(jid, rec.get("state", "?"), rec.get("task", "")))

@@ -7,7 +7,7 @@
       "Grep"
     ],
     "deny": [
-      "Read(~/Documents/NewPOTCAR/**)",
+      "Read({{PRIVATE_DIR}}/**)",
       "Read(**/POTCAR*)",
       "Read(~/.ssh/**)",
       "Read(~/.claude/.credentials.json)",

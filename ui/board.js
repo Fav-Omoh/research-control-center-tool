@@ -24,7 +24,7 @@ document.head.appendChild(Object.assign(document.createElement("style"), { textC
   #panel .item .line { align-items: flex-start; }
   #panel .item .t { flex: 1; min-width: 0; }
   #panel .item .more { margin-left: 0; line-height: 1.45; }
-  #panel .item .t, #panel .item .more { overflow-wrap: anywhere; }        /* long file paths wrap inside the card (I086) */
+  #panel .item .t, #panel .item .more { overflow-wrap: anywhere; }        /* long file paths wrap inside the card */
   #panel .item .more pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
   #panel .item .more table { display: block; max-width: 100%; overflow-x: auto; }
   #panel .item.done, #panel .item.moved { opacity: .6; }
@@ -165,7 +165,7 @@ export function boardHTML(state, { esc, md, api, openCards, drafts, STATUS_COLOR
   if (edit && openCards.has("ms-add")) html += `<div class="bform" data-form="__ms">` +
     `<input type="text" name="title" maxlength="160" placeholder="Milestone, e.g. Gap comparison ready for the group meeting" value="${esc(mf.title)}">` +
     `<div class="row2"><input type="date" name="target" value="${esc(mf.target)}" title="Target date (optional)">` +
-    `<input type="text" name="tasks" placeholder="Tasks, e.g. BTO011 LAB003" value="${esc(mf.tasks)}" title="Linked tasks: progress counts the ones that are done"></div>` +
+    `<input type="text" name="tasks" placeholder="Tasks, e.g. SIL011 LAB003" value="${esc(mf.tasks)}" title="Linked tasks: progress counts the ones that are done"></div>` +
     `<div class="actions"><button class="primary" data-b="milestone-add">Add</button></div></div>`;
   return html + `</div>`;
 }
@@ -179,14 +179,16 @@ export function itemsHTML(state, { esc, md, api, openCards }) {
     const b = [];
     if (api.token && i.status === "open" && i.task && RESEARCHER_WORK.includes(i.kind))
       b.push(`<button class="primary" data-b="item-send" title="Starts one ${esc(i.role)} researcher on ${esc(i.task.split("-")[0])} that does only this">Send to researcher</button>`);
-    const bd = (state.builds || {})[i.id], live = ["open", "sent"].includes(i.status);   // the builder's change (hub/build.py)
-    if (api.token && live && i.kind === "hub") {
+    const bd = (state.builds || {})[i.id], live = ["open", "sent"].includes(i.status);   // the old builder's change (hub/build.py)
+    const chat = (state.builder?.items || {})[i.id];                   // the builder chat on it (hub/builder.py)
+    if (api.token && live) {
       if (bd?.status === "ready") b.push(`<button class="primary" data-b="build-merge" title="Applies the builder's commit to the code and marks this done">Merge</button>`,
                                          `<button data-build-diff>View changes</button>`, `<button data-b="build-discard">Discard</button>`);
-      else if (bd?.status !== "running") b.push(`<button class="primary" data-b="item-build" title="The builder (Claude Code) fixes it on a separate copy of the code; you review the change before anything is merged">Send to builder</button>`);
+      else if (chat) b.push(`<button class="primary" data-builder-open="${esc(chat)}">Open builder chat</button>`);
+      else b.push(`<button${i.kind === "hub" ? ' class="primary"' : ""} data-b="item-build" title="Opens a builder chat on it: Claude Code on the live code, as in your terminal. It asks before risky steps and commits its change">Send to builder</button>`);
     }
     if (api.token && live) b.push(`<button data-b="item-done">Mark done</button>`, `<button data-b="item-to-board">Move to my board</button>`);
-    const buildTag = !live || !bd ? "" : bd.status === "running" ? `<span class="tag-sent" style="background:#4f8ef7">BUILDER WORKING</span>` :
+    const buildTag = live && chat && bd?.status !== "ready" ? `<span class="tag-sent" style="background:#4f8ef7">WITH BUILDER</span>` : !live || !bd ? "" : bd.status === "running" ? `<span class="tag-sent" style="background:#4f8ef7">BUILDER WORKING</span>` :
       bd.status === "ready" ? `<span class="tag-sent" style="background:#127a75">CHANGE READY</span>` : "";
     const buildMore = !live || !bd ? "" : bd.status === "running" ? `<div class="sub">The builder has been working on it since ${esc((bd.started || "").slice(11, 16))}.</div>` :
       bd.status === "ready" ? `<div class="build"><div class="sub"><b>The builder's change</b> · ${esc(bd.stat || "")}</div>${md(String(bd.summary || "").replace(/^# /, "### "))}` +
