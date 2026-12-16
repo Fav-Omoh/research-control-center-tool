@@ -100,6 +100,10 @@ Write each role as a short, concrete file: what the agent is for, what it reads,
 it never does, and what good output looks like. Share one writing rule across all of them (plain words, short
 sentences, numbers with units, no hype). Name them; I named mine after scientists in my field.
 
+The agents below are my lab's, not a required set. Ask the person what help they want, leave out what they don't need,
+and invent roles my lab doesn't have (an agent that curates a dataset, watches an instrument, or drafts papers), each
+with its own role file and limits under the same rules.
+
 **The planner** (my "lab master")
 - Plans what the person asks: a short plan first, then drafts. Reviews every researcher report and writes the desk
   card. Can review new reports on its own a few minutes after they arrive (cap it per day). Can write the story for a
