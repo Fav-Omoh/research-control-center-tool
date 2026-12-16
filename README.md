@@ -72,12 +72,23 @@ agent tool, agrees a small first version with you, and writes `PLAN.md`; then yo
 ## What you'll need
 
 - **A computer** for the hub and the office. I use a Mac; nothing here requires one.
-- **An AI coding agent** to build with (Claude Code, Codex, Gemini CLI, Cursor, or another that reads files and runs
-  commands), and one with a non-interactive mode for the lab's own agents. The plan skill helps you choose, and
-  weighs subscriptions against pay-per-use.
+- **An AI coding agent:** see "Which agent tool" below. The plan skill helps you choose, and weighs subscriptions
+  against pay-per-use.
 - **Somewhere to compute:** a Slurm cluster you reach by SSH is the common case; other schedulers, a workstation or the
   cloud work too.
 - **Your programs** on it.
+
+## Which agent tool
+
+Any, not only Claude. You need one in two roles, and they can be different tools (build with Cursor, run the lab on
+Codex):
+
+- **To build the lab:** any coding agent that reads files and runs commands: Claude Code, Codex, Gemini CLI, Cursor
+  and others.
+- **To run the lab's own agents:** one that has a non-interactive mode the hub can start (for example `claude -p`,
+  `codex exec` or `gemini -p`), and a way to limit what each agent may run. For the researchers, it must also be
+  installed on your cluster, with network access. If your tool can't check each command before it runs, the lab still
+  keeps you in charge: only the station submits jobs, and only after your click.
 
 ## What my lab looks like
 
