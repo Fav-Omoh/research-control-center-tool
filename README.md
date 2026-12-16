@@ -21,6 +21,9 @@ Not an app to install. It's a starting kit for building your own with an AI codi
 
 There's no application code. Your agent writes it with you, for your research, your computers and your agent tool.
 
+The lab you build doesn't run AI models itself: it starts your agent tool for each of its agents, and decides when
+they run, what they may do and what waits for you.
+
 ## Why I built it, and why it's shared this way
 
 I'm an ab initio theorist. I built a lab like this for my own work: density functional theory on two Slurm clusters,
